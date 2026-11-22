@@ -13,7 +13,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "../..");
 const env = Object.fromEntries(fs.readFileSync(path.join(root, ".env.local"), "utf8").split("\n").filter((l) => l.includes("=") && !l.startsWith("#")).map((l) => { const i = l.indexOf("="); return [l.slice(0, i), l.slice(i + 1).trim()]; }));
 const PROJECT = env.VITE_FIREBASE_PROJECT_ID, KEY = env.VITE_FIREBASE_API_KEY;
-const SITE = process.env.SITE || "https://herdproof.web.app"; // a local address runs the build in web/dist from disk (nothing is deployed)
+const SITE = process.env.SITE || "https://scenelingo.web.app"; // a local address runs the build in web/dist from disk (nothing is deployed)
 const DOCS = `https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents`;
 const SHOTS = "/tmp/shots"; fs.mkdirSync(SHOTS, { recursive: true });
 

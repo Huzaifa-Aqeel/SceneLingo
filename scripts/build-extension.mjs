@@ -1,5 +1,5 @@
 // Builds the unpacked extension into extension/dist.
-//   node scripts/build-extension.mjs          production (web origin from SCENELINGO_WEB_ORIGIN or https://<project>.web.app)
+//   node scripts/build-extension.mjs          production (web origin from SCENELINGO_WEB_ORIGIN, else https://<hosting site in firebase.json>.web.app)
 //   node scripts/build-extension.mjs --dev    also allows http://localhost:5173 for the web app
 //   add --out <dir> to build somewhere other than extension/dist
 // Reads Firebase web config (public identifiers) from .env.local. Never reads or copies secrets.
@@ -26,7 +26,9 @@ const need = (k) => { if (!env[k]) { console.error(`Missing ${k} (set it in .env
 
 const projectId = need("VITE_FIREBASE_PROJECT_ID");
 const apiKey = need("VITE_FIREBASE_API_KEY");
-const webOrigin = (env.SCENELINGO_WEB_ORIGIN || `https://${projectId}.web.app`).replace(/\/$/, "");
+// The website the extension trusts: the Hosting site named in firebase.json (so the build follows the deployment).
+const hostingSite = (() => { try { return JSON.parse(fs.readFileSync(path.join(root, "firebase.json"), "utf8")).hosting?.site; } catch { return undefined; } })();
+const webOrigin = (env.SCENELINGO_WEB_ORIGIN || `https://${hostingSite || projectId}.web.app`).replace(/\/$/, "");
 const devOrigin = "http://localhost:5173";
 const allowedOrigins = dev ? [webOrigin, devOrigin] : [webOrigin];
 

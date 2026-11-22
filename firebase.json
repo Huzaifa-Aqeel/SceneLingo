@@ -3,7 +3,7 @@
     "rules": "firestore.rules"
   },
   "hosting": {
-    "site": "herdproof",
+    "site": "scenelingo",
     "public": "web/dist",
     "ignore": [
       "firebase.json",

@@ -4,13 +4,13 @@ Learn English from the shows you watch. Click a subtitle on YouTube, and SceneLi
 
 Built for the Firebase #BuildHybridAI 2026 hackathon. English explanations use **Firebase AI Logic hybrid inference** (on-device first, cloud as fallback), and translation is routed per language: on-device when Chrome's built-in model supports the language on that device, cloud otherwise. Every result shows where it was produced.
 
-**Live app:** https://herdproof.web.app
+**Live app:** https://scenelingo.web.app
 
 ## Try it
 
 You need desktop Chrome.
 
-1. **Create an account** at https://herdproof.web.app.
+1. **Create an account** at https://scenelingo.web.app.
 2. **Install the extension.** In **Profile**, under **Extension**, choose **Download extension** and follow the four steps shown there (unzip, open `chrome://extensions`, turn on Developer mode, Load unpacked). The same zip is in this repository at [`release/scenelingo-extension.zip`](release/scenelingo-extension.zip). The extension picks up your sign-in by itself.
 3. **Open any YouTube video with captions** (press `c` to turn them on) and click a subtitle line. A short confirmation appears and the video keeps playing. If the tab was already open before you installed the extension, that's fine: no refresh is needed.
 4. **Open the app** (click the extension icon). The subtitle is in your **Inbox**. Choose **Explore**, select a word, a phrase, or the whole sentence, and press **Explain**.
@@ -91,7 +91,7 @@ You need Node 22+, the Firebase CLI, and a Firebase project with: Email/Password
    ```
    The web app build copies `release/scenelingo-extension.zip` into the site, so run `npm run package` before `npm run build` in `web/`. The icons come from `extension/tools/icon.svg` (`node tools/make-icons.mjs` re-renders them).
    ```
-   The extension trusts exactly one website origin, `https://<project>.web.app` by default. To use another domain, set `SCENELINGO_WEB_ORIGIN` in `.env.local` before building. Its ID is fixed by the public key in `extension/key/`, so the web app can always find it. The matching private key is not in this repository.
+   The extension trusts exactly one website origin, the Hosting site named in `firebase.json` by default (`https://<site>.web.app`). To use another domain, set `SCENELINGO_WEB_ORIGIN` in `.env.local` before building. Its ID is fixed by the public key in `extension/key/`, so the web app can always find it. The matching private key is not in this repository.
 
 ## Tests
 

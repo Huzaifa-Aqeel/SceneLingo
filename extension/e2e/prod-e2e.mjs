@@ -14,7 +14,7 @@ const dist = process.env.EXTENSION_DIR ? path.resolve(process.env.EXTENSION_DIR)
 const EXT_ID = fs.readFileSync(path.resolve(here, "../key/extension-id.txt"), "utf8").trim();
 const env = Object.fromEntries(fs.readFileSync(path.join(root, ".env.local"), "utf8").split("\n").filter((l) => l.includes("=") && !l.startsWith("#")).map((l) => { const i = l.indexOf("="); return [l.slice(0, i), l.slice(i + 1).trim()]; }));
 const PROJECT = env.VITE_FIREBASE_PROJECT_ID, KEY = env.VITE_FIREBASE_API_KEY;
-const SITE = "https://herdproof.web.app";
+const SITE = "https://scenelingo.web.app";
 const DOCS = `https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents`;
 
 if (/127\.0\.0\.1/.test(fs.readFileSync(path.join(dist, "config.js"), "utf8"))) { console.error("dist points at a mock server; rebuild with: npm run build:dev"); process.exit(2); }
@@ -59,7 +59,7 @@ try {
 
   // 2. extension reachable from the real origin, not yet signed in
   const p0 = await ping();
-  check("extension is reachable from https://herdproof.web.app (externally_connectable)", p0.ok === true && p0.signedInUid === null, JSON.stringify(p0));
+  check("extension is reachable from https://scenelingo.web.app (externally_connectable)", p0.ok === true && p0.signedInUid === null, JSON.stringify(p0));
 
   // 3. sign in through the real UI -> the extension must pick up the session on its own
   await web.fill("#email", email); await web.fill("#password", password);
