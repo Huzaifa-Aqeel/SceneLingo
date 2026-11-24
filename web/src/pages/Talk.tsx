@@ -12,7 +12,7 @@ import { recordReview } from "@/data/cards";
 import { useCards } from "@/hooks/useCards";
 import { inCategory, parseCategory, practiceUrl } from "@/lib/category";
 import type { LearningCard } from "@/lib/schemas";
-import { pickSeeds, readRecent, rememberSeed } from "@/lib/scenarios";
+import { menuFor, readForCard, readRecent, rememberSeed } from "@/lib/scenarios";
 import { buildSession } from "@/lib/session";
 import { createSpeaker, listenOnce, speak, speechSupported, stopSpeaking } from "@/lib/speech";
 import { buildHints, headline, learnerLines, marked, MAX_SILENCES, MAX_TURNS, NUDGES, outcomeOf, ratingOf, type Line, type Outcome } from "@/lib/talk";
@@ -23,7 +23,7 @@ type Phase = "preparing" | "ready" | "live" | "finishing" | "result" | "error";
 type Turn = "partner" | "listening" | "thinking";
 
 const target = (c: LearningCard) => c.selectedText.replace(/^[\p{P}\s]+|[\p{P}\s]+$/gu, "");
-const forModel = (c: LearningCard) => ({ ...c, selectionKind: effectiveKind(c.selectedText, c.selectionKind), videoTitle: c.source.videoTitle });
+const forModel = (c: LearningCard) => ({ selectedText: c.selectedText, selectionKind: effectiveKind(c.selectedText, c.selectionKind), category: c.category, meaningEn: c.meaningEn });
 
 // An expression to talk about: the one asked for, otherwise a due one (never a whole sentence).
 function chooseCard(cards: readonly LearningCard[], id: string | null, cat: ReturnType<typeof parseCategory>): LearningCard | null {
@@ -71,8 +71,8 @@ export default function Talk({ user }: { user: User }) {
     setPhase("preparing"); setError(""); setScene(null); setLines([]); linesRef.current = []; setCaption(""); setInterim(""); setVerdict(null); setOutcome(null); setHintsShown(0);
     stop.current = false;
     try {
-      const s = await makeScene({ app, card: forModel(c), seeds: pickSeeds(c.category, readRecent()) });
-      rememberSeed(s.seedKey);
+      const s = await makeScene({ app, card: forModel(c), menu: menuFor(c.category, readRecent(), readForCard(c.id)) });
+      rememberSeed(s.seedKey, c.id);
       setScene(s);
       setPhase("ready");
     } catch {

@@ -15,14 +15,12 @@ import { askHybrid, streamHybrid } from "./hybrid";
 
 export const CONVERSATION_PROMPT_VERSION = "1.0";
 
+// All the model is told about the expression: the words, what kind of expression it is, and what it means.
 export interface TalkCard {
   selectedText: string;
   selectionKind: string;
   category: string;
   meaningEn: string;
-  contextualMeaningEn: string;
-  sourceSentence: string;
-  videoTitle?: string;
 }
 
 // ---------------------------------------------------------------- shared configuration
@@ -56,10 +54,10 @@ const cloudOnly = (app: FirebaseApp, inCloudParams: { model: string }) =>
 const target = (c: TalkCard) => c.selectedText.replace(/^[\p{P}\s]+|[\p{P}\s]+$/gu, "");
 
 // ---------------------------------------------------------------- the scene
-export const sceneSchema = () =>
+export const sceneSchema = (menu: readonly Seed[]) =>
   Schema.object({
     properties: {
-      settingNumber: Schema.integer(),
+      settingKey: Schema.enumString({ enum: menu.map((s) => s.key) }),
       situation: Schema.string(),
       partnerName: Schema.string(),
       partnerRole: Schema.string(),
@@ -68,26 +66,29 @@ export const sceneSchema = () =>
   });
 
 const sceneOutput = z.object({
-  settingNumber: z.number().int().min(1).max(9).default(1),
+  settingKey: z.string().default(""),
   situation: z.string().trim().min(10).max(320),
   partnerName: z.string().trim().min(1).max(30),
   partnerRole: z.string().trim().min(3).max(60),
   openingLine: z.string().trim().min(3).max(240),
 });
-export type Scene = Omit<z.infer<typeof sceneOutput>, "settingNumber"> & { seedKey: string; setting: string };
+export type Scene = Omit<z.infer<typeof sceneOutput>, "settingKey"> & { seedKey: string; setting: string };
 
-export function buildScenePrompt(card: TalkCard, seeds: readonly Seed[]): string {
+// The request carries the expression, its meaning, its type and the menu, and nothing else: no saved line,
+// no video title. Which setting fits is the model's choice; which settings are on offer is the app's.
+export function buildScenePrompt(card: TalkCard, menu: readonly Seed[]): string {
   const t = target(card);
   return [
     `You write short, realistic scenes for people learning English to practise speaking out loud.`,
-    `Settings to choose from (pick the ONE where the expression below would feel most natural):`,
-    ...seeds.map((s, i) => `${i + 1}. ${s.setting}`),
-    `The learner is practising this expression: "${t}" (meaning: ${card.meaningEn}).`,
-    `Write a scene in that setting where saying it would feel natural, but where a good answer is not forced. Never put the expression, or a near copy of it, in the scene.`,
-    `The learner first met the expression in a different scene (${card.videoTitle ? `the video "${card.videoTitle}", ` : ""}the line "${card.sourceSentence}"). Do not reuse that scene, its topic, or its characters.`,
+    `The learner is practising this expression: "${t}" (type: ${card.category}; meaning: ${card.meaningEn}).`,
+    ``,
+    `Settings to choose from. Pick the ONE where this expression would come up most naturally in a real conversation:`,
+    ...menu.map((s) => `- ${s.key}: ${s.setting}`),
+    ``,
+    `Write a scene in that setting where saying the expression would feel natural, but where a good answer is not forced. Never put the expression, or a near copy of it, in the scene.`,
     ``,
     `Return:`,
-    `- settingNumber: the number of the setting you chose.`,
+    `- settingKey: the key of the setting you chose.`,
     `- situation: one or two short sentences in the second person ("You are ..."), telling the learner where they are and what is happening. Plain English.`,
     `- partnerName: a common first name.`,
     `- partnerRole: who the partner is to the learner, in a few words (for example "your manager").`,
@@ -95,7 +96,7 @@ export function buildScenePrompt(card: TalkCard, seeds: readonly Seed[]): string
   ].join("\n");
 }
 
-export function validateScene(raw: unknown, card: TalkCard, seeds: readonly Seed[], opts: { lenient?: boolean } = {}): Scene {
+export function validateScene(raw: unknown, card: TalkCard, menu: readonly Seed[], opts: { lenient?: boolean } = {}): Scene {
   let obj: unknown = raw;
   if (typeof raw === "string") { try { obj = JSON.parse(raw); } catch { throw new Error("invalid_format"); } }
   const r = sceneOutput.safeParse(obj);
@@ -103,21 +104,21 @@ export function validateScene(raw: unknown, card: TalkCard, seeds: readonly Seed
   const t = target(card);
   // The first line must not hand the answer over.
   if (!opts.lenient && (usesTerm(r.data.openingLine, t, card.selectionKind) || usesTerm(r.data.situation, t, card.selectionKind))) throw new Error("scene_gives_the_answer_away");
-  const seed = seeds[r.data.settingNumber - 1] ?? seeds[0]!; // an out-of-range choice falls back to the first
-  const { settingNumber: _n, ...scene } = r.data;
+  const seed = menu.find((s) => s.key === r.data.settingKey) ?? menu[0]!; // a key that is not on the menu falls back to the first
+  const { settingKey: _k, ...scene } = r.data;
   return { ...scene, seedKey: seed.key, setting: seed.setting };
 }
 
-export async function makeScene({ app, card, seeds }: { app: FirebaseApp; card: TalkCard; seeds: readonly Seed[] }): Promise<Scene> {
-  const config = structuredConfig(sceneSchema());
-  const prompt = buildScenePrompt(card, seeds);
+export async function makeScene({ app, card, menu }: { app: FirebaseApp; card: TalkCard; menu: readonly Seed[] }): Promise<Scene> {
+  const config = structuredConfig(sceneSchema(menu));
+  const prompt = buildScenePrompt(card, menu);
   const { value } = await askHybrid({
     hybrid: getGenerativeModel(getAi(app), config),
     cloud: cloudOnly(app, config.inCloudParams),
     prompt,
     retryPrompt: `${prompt}\nImportant: neither the situation nor the opening line may contain "${target(card)}" or a form of it.`,
-    parse: (t) => validateScene(t, card, seeds),
-    lenient: (t) => validateScene(t, card, seeds, { lenient: true }),
+    parse: (t) => validateScene(t, card, menu),
+    lenient: (t) => validateScene(t, card, menu, { lenient: true }),
   });
   return value;
 }

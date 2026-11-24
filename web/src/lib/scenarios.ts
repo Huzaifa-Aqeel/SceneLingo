@@ -48,24 +48,40 @@ export const SEEDS: readonly Seed[] = [
   { key: "gym", setting: "a gym, talking with a trainer about your goals", tone: "casual" },
 ];
 
-export const RECENT_KEY = "sceneLingo.talk.recent";
-const KEEP = 6;
+export const RECENT_KEY = "sceneLingo.talk.recent";   // the last settings used, for any card
+export const BY_CARD_KEY = "sceneLingo.talk.byCard";  // the last settings used for each card
+export const KEEP_ALL = 4;       // settings left out because any conversation used them lately
+export const KEEP_PER_CARD = 3;  // settings left out because this card's conversations used them lately
+const MIN_MENU = 8;
 
-// Slang belongs among friends; everything else can happen anywhere. Settings used recently are skipped.
-// Several are offered so the model can choose the one where the expression fits most naturally.
-export function pickSeeds(category: string, recent: readonly string[] = [], count = 3, rng: () => number = Math.random): Seed[] {
-  const tones: Tone[] = category === "slang" ? ["casual"] : ["casual", "neutral", "formal"];
-  const fresh = SEEDS.filter((s) => tones.includes(s.tone) && !recent.includes(s.key));
-  const all = SEEDS.filter((s) => tones.includes(s.tone));
-  const pool = [...(fresh.length >= count ? fresh : all)];
-  const out: Seed[] = [];
-  while (out.length < count && pool.length) out.push(pool.splice(Math.floor(rng() * pool.length), 1)[0]!);
-  return out;
+function shuffled<T>(items: readonly T[], rng: () => number): T[] {
+  const a = [...items];
+  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [a[i], a[j]] = [a[j]!, a[i]!]; }
+  return a;
 }
 
-export const readRecent = (): string[] => {
-  try { const v = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]"); return Array.isArray(v) ? v.filter((x) => typeof x === "string") : []; } catch { return []; }
-};
-export const rememberSeed = (key: string): void => {
-  try { localStorage.setItem(RECENT_KEY, JSON.stringify([key, ...readRecent().filter((k) => k !== key)].slice(0, KEEP))); } catch { /* the scene may repeat sooner, which is harmless */ }
-};
+// Every setting that suits the card, minus the ones used lately, in random order. The model chooses the best fit
+// from the whole menu, so fit stays high, and because the favourite drops out once it has been used, scenes rotate.
+// Slang is only offered casual settings.
+export function menuFor(category: string, recentAll: readonly string[] = [], recentForCard: readonly string[] = [], rng: () => number = Math.random): Seed[] {
+  const tones: Tone[] = category === "slang" ? ["casual"] : ["casual", "neutral", "formal"];
+  const fits = SEEDS.filter((s) => tones.includes(s.tone));
+  const skip = new Set([...recentAll.slice(0, KEEP_ALL), ...recentForCard.slice(0, KEEP_PER_CARD)]);
+  let menu = fits.filter((s) => !skip.has(s.key));
+  if (menu.length < MIN_MENU) menu = fits.filter((s) => !recentForCard.slice(0, 1).includes(s.key)); // never the one just used for this card
+  return shuffled(menu, rng);
+}
+
+const read = <T,>(key: string, fallback: T): T => { try { const v = JSON.parse(localStorage.getItem(key) ?? "null"); return v ?? fallback; } catch { return fallback; } };
+export const readRecent = (): string[] => { const v = read<unknown>(RECENT_KEY, []); return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []; };
+export const readForCard = (cardId: string): string[] => { const v = read<Record<string, unknown>>(BY_CARD_KEY, {})[cardId]; return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []; };
+
+export function rememberSeed(key: string, cardId: string): void {
+  try {
+    localStorage.setItem(RECENT_KEY, JSON.stringify([key, ...readRecent().filter((k) => k !== key)].slice(0, 12)));
+    const all = read<Record<string, string[]>>(BY_CARD_KEY, {});
+    all[cardId] = [key, ...readForCard(cardId).filter((k) => k !== key)].slice(0, 6);
+    const keep = Object.entries(all).slice(-60); // do not let this grow without end
+    localStorage.setItem(BY_CARD_KEY, JSON.stringify(Object.fromEntries(keep)));
+  } catch { /* a scene may repeat sooner, which is harmless */ }
+}

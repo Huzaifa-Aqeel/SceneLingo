@@ -2,30 +2,51 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { AIError, AIErrorCode } from "firebase/ai";
 import { streamHybrid, type StreamAskable } from "@/ai/hybrid";
 import { buildReplyPrompt, buildScenePrompt, validateScene, validateVerdict, type Scene, type TalkCard } from "@/ai/conversation";
-import { pickSeeds, SEEDS } from "@/lib/scenarios";
+import { menuFor, SEEDS } from "@/lib/scenarios";
 import { createSpeaker, listenOnce, pickVoice, speak, takeSentences } from "@/lib/speech";
 import { buildHints, hideTerm, learnerLines, marked, outcomeOf, ratingOf, type Line } from "@/lib/talk";
 import { termRanges } from "@/lib/usesTerm";
 
 const seeded = (seed = 1) => () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
-const card: TalkCard = { selectedText: "smooth things over", selectionKind: "phrase", category: "idiom", meaningEn: "to fix a disagreement and make people calm again", contextualMeaningEn: "", sourceSentence: "I tried to smooth things over after the fight.", videoTitle: "Some show" };
+const card: TalkCard = { selectedText: "smooth things over", selectionKind: "phrase", category: "idiom", meaningEn: "to fix a disagreement and make people calm again" };
 const scene: Scene = { situation: "You are at the office. Your coworker looks upset.", partnerName: "Maya", partnerRole: "your coworker", openingLine: "Hey, do you have a minute?", seedKey: "coffee-machine", setting: "x" };
 
 describe("scenarios", () => {
-  it("offers three different settings, skipping the ones used lately", () => {
-    const recent = SEEDS.slice(0, SEEDS.length - 5).map((x) => x.key);
-    for (let i = 1; i < 20; i++) {
-      const picks = pickSeeds("idiom", recent, 3, seeded(i));
-      expect(picks).toHaveLength(3);
-      expect(new Set(picks.map((x) => x.key)).size).toBe(3);
-      for (const p of picks) expect(recent).not.toContain(p.key);
+  it("offers every setting, in random order, when nothing was used lately", () => {
+    const menu = menuFor("idiom", [], [], seeded(2));
+    expect(menu.map((m) => m.key).sort()).toEqual(SEEDS.map((m) => m.key).sort());
+    expect(menu.map((m) => m.key)).not.toEqual(SEEDS.map((m) => m.key)); // shuffled
+  });
+  it("leaves out what this card and the app used lately", () => {
+    const menu = menuFor("idiom", ["a1", "job-interview", "doctor", "gym", "older"], ["roommate", "party", "landlord", "x"], seeded(5)).map((m) => m.key);
+    for (const k of ["job-interview", "doctor", "gym", "roommate", "party", "landlord"]) expect(menu).not.toContain(k);
+    expect(menu).toContain("hotel-desk");
+    expect(menu).toHaveLength(SEEDS.length - 6); // "older" and "x" are past the memory
+  });
+  it("rotates: a setting that was just used for this card is not offered again until others have had a turn", () => {
+    const used: string[] = [];
+    const picks: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      const menu = menuFor("idiom", used, used, seeded(i + 1)).map((m) => m.key);
+      for (const k of used.slice(0, 3)) expect(menu).not.toContain(k);
+      const best = menu.includes("doctor") ? "doctor" : menu[0]!; // pretend the model always prefers the doctor's office
+      picks.push(best);
+      used.unshift(best);
     }
+    expect(picks[0]).toBe("doctor");
+    expect(picks.slice(1, 4)).not.toContain("doctor");
+    expect(new Set(picks.slice(0, 4)).size).toBe(4);
   });
-  it("puts slang among friends, never in a formal setting", () => {
-    for (let i = 1; i < 40; i++) for (const p of pickSeeds("slang", [], 3, seeded(i))) expect(p.tone).toBe("casual");
+  it("offers slang only casual settings, and never runs short", () => {
+    const menu = menuFor("slang", [], [], seeded(3));
+    expect(menu.every((m) => m.tone === "casual")).toBe(true);
+    const casual = SEEDS.filter((m) => m.tone === "casual").map((m) => m.key);
+    expect(menuFor("slang", casual.slice(0, 4), casual.slice(4, 7), seeded(3)).length).toBeGreaterThanOrEqual(8);
   });
-  it("still offers settings when nearly all were used recently", () => {
-    expect(pickSeeds("idiom", SEEDS.map((x) => x.key), 3, seeded(3))).toHaveLength(3);
+  it("still offers a menu when most settings were used lately, but never the one just used for this card", () => {
+    const m = menuFor("slang", SEEDS.map((x) => x.key), SEEDS.map((x) => x.key), seeded(1)).map((x) => x.key);
+    expect(m.length).toBeGreaterThanOrEqual(8);
+    expect(m).not.toContain(SEEDS[0]!.key);
   });
   it("has plenty of different real-world settings", () => {
     expect(new Set(SEEDS.map((x) => x.key)).size).toBe(SEEDS.length);
@@ -34,28 +55,28 @@ describe("scenarios", () => {
 });
 
 describe("the scene", () => {
-  const seeds = [SEEDS[0]!, SEEDS[7]!, SEEDS[16]!];
-  const raw = (over: object = {}) => JSON.stringify({ settingNumber: 2, situation: "You are at a restaurant. Your order came out wrong.", partnerName: "Sam", partnerRole: "the waiter", openingLine: "I'm so sorry, the dish was wrong. How would you like to handle this?", ...over });
-  it("offers the settings, asks for a different scene from the card's, and never names the expression", () => {
-    const p = buildScenePrompt(card, seeds);
-    for (const s of seeds) expect(p).toContain(s.setting);
-    expect(p).toMatch(/pick the ONE where/);
-    expect(p).toContain("I tried to smooth things over after the fight.");
-    expect(p).toMatch(/Do not reuse that scene/);
+  const menu = [SEEDS[0]!, SEEDS[7]!, SEEDS[16]!];
+  const raw = (over: object = {}) => JSON.stringify({ settingKey: SEEDS[7]!.key, situation: "You are at a restaurant. Your order came out wrong.", partnerName: "Sam", partnerRole: "the waiter", openingLine: "I'm so sorry, the dish was wrong. How would you like to handle this?", ...over });
+  it("tells the model only the expression, its type and meaning, and the menu", () => {
+    const p = buildScenePrompt(card, menu);
+    expect(p).toContain('"smooth things over" (type: idiom; meaning: to fix a disagreement and make people calm again)');
+    for (const s of menu) expect(p).toContain(`${s.key}: ${s.setting}`);
+    expect(p).toMatch(/Pick the ONE where/);
     expect(p).toMatch(/Never put the expression/);
+    expect(p).not.toMatch(/first met|video|Do not reuse/i); // no saved line, no title
   });
-  it("uses the setting the model chose, or the first if the number makes no sense", () => {
-    expect(validateScene(raw(), card, seeds).seedKey).toBe(seeds[1]!.key);
-    expect(validateScene(raw({ settingNumber: 9 }), card, seeds).seedKey).toBe(seeds[0]!.key);
+  it("uses the setting the model named, or the first on the menu if the name is not on it", () => {
+    expect(validateScene(raw(), card, menu).seedKey).toBe(SEEDS[7]!.key);
+    expect(validateScene(raw({ settingKey: "not-a-setting" }), card, menu).seedKey).toBe(menu[0]!.key);
   });
   it("rejects a scene that hands the answer over, unless lenient", () => {
     const bad = raw({ openingLine: "Can you help me smooth things over with my boss?" });
-    expect(() => validateScene(bad, card, seeds)).toThrow("scene_gives_the_answer_away");
-    expect(validateScene(bad, card, seeds, { lenient: true }).openingLine).toContain("smooth things over");
+    expect(() => validateScene(bad, card, menu)).toThrow("scene_gives_the_answer_away");
+    expect(validateScene(bad, card, menu, { lenient: true }).openingLine).toContain("smooth things over");
   });
   it("rejects an unusable answer", () => {
-    expect(() => validateScene("nope", card, seeds)).toThrow();
-    expect(() => validateScene(raw({ openingLine: "" }), card, seeds)).toThrow();
+    expect(() => validateScene("nope", card, menu)).toThrow();
+    expect(() => validateScene(raw({ openingLine: "" }), card, menu)).toThrow();
   });
 });
 

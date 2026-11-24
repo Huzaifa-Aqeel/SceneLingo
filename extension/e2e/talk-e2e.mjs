@@ -96,7 +96,7 @@ await page.addInitScript(() => {
 });
 
 // ---- the cloud, mocked
-const SCENE = { settingNumber: 1, situation: "You are at a house party where you only know the host. A stranger is standing next to you.", partnerName: "Dana", partnerRole: "another guest", openingLine: "Hi! I don't think we've met. How do you know the host?" };
+const SCENE = { settingKey: "party", situation: "You are at a house party where you only know the host. A stranger is standing next to you.", partnerName: "Dana", partnerRole: "another guest", openingLine: "Hi! I don't think we've met. How do you know the host?" };
 const VERDICT = { understoodSituation: "yes", fit: "natural", feedback: "You answered naturally and used the expression well.", betterVersion: "I'll try to break the ice with a joke.", similarExpression: null };
 const calls = { scene: 0, reply: 0, judge: 0 };
 await page.route("https://firebasevertexai.googleapis.com/**", async (route) => {
