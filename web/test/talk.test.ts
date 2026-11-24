@@ -4,7 +4,7 @@ import { streamHybrid, type StreamAskable } from "@/ai/hybrid";
 import { buildReplyPrompt, buildScenePrompt, validateScene, validateVerdict, type Scene, type TalkCard } from "@/ai/conversation";
 import { pickSeeds, SEEDS } from "@/lib/scenarios";
 import { createSpeaker, listenOnce, pickVoice, speak, takeSentences } from "@/lib/speech";
-import { learnerLines, marked, outcomeOf, ratingOf, type Line } from "@/lib/talk";
+import { buildHints, hideTerm, learnerLines, marked, outcomeOf, ratingOf, type Line } from "@/lib/talk";
 import { termRanges } from "@/lib/usesTerm";
 
 const seeded = (seed = 1) => () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
@@ -239,5 +239,38 @@ describe("streaming a reply with a cloud fallback", () => {
     let n = 0;
     const r = await streamHybrid({ hybrid: chunks(["a", "b", "c"]), cloud: () => chunks([]), prompt: "p", onText: () => { n++; }, isCancelled: () => n >= 1 });
     expect(r.text).toBe("a");
+  });
+});
+
+describe("hints that never give the answer away", () => {
+  const smooth = { selectedText: "smooth things over", meaningEn: "to fix a disagreement and make people calm again.", exampleSentences: ["After the fight, she smoothed things over with a small gift.", "He tried to smooth things over."], sourceSentence: "I tried to smooth things over after the fight." };
+  it("gives three hints, from the idea to the shape of the answer", () => {
+    const h = buildHints(smooth);
+    expect(h.map((x) => x.label)).toEqual(["Idea", "Sentence", "Clue"]);
+    expect(h[0]!.text).toBe("to fix a disagreement and make people calm again");
+    expect(h[1]!.text).toBe("After the fight, she _____ with a small gift.");
+    expect(h[2]!.text).toBe("3 words, starting with “s”");
+  });
+  it("never shows the expression itself, in any form", () => {
+    for (const c of [smooth, { ...smooth, meaningEn: "to smooth things over after a fight" }, { selectedText: "groggy", meaningEn: "feeling groggy and weak", exampleSentences: ["I felt groggier than usual.", "She was groggy."], sourceSentence: "I'm so groggy." }]) {
+      const all = buildHints(c).map((x) => x.text).join(" | ").toLowerCase();
+      expect(all).not.toContain(c.selectedText.toLowerCase());
+      expect(all).not.toMatch(/groggi|smoothed things/);
+    }
+  });
+  it("hides the words if the meaning itself uses them", () => {
+    expect(buildHints({ selectedText: "groggy", meaningEn: "feeling groggy and weak", exampleSentences: [], sourceSentence: "" })[0]!.text).toBe("feeling … and weak");
+  });
+  it("describes a single word by its length and first letter", () => {
+    expect(buildHints({ selectedText: "Groggy.", meaningEn: "sleepy", exampleSentences: [], sourceSentence: "" }).at(-1)!.text).toBe("1 word, 6 letters, starting with “G”");
+  });
+  it("falls back to the saved subtitle for the gap sentence, and skips it when nothing can be blanked", () => {
+    const onlySource = buildHints({ ...smooth, exampleSentences: ["An unrelated sentence."] });
+    expect(onlySource.find((x) => x.label === "Sentence")!.text).toBe("I tried to _____ after the fight.");
+    const none = buildHints({ ...smooth, exampleSentences: [], sourceSentence: "Nothing here." });
+    expect(none.map((x) => x.label)).toEqual(["Idea", "Clue"]);
+  });
+  it("blanks every use of the expression", () => {
+    expect(hideTerm("Break the ice, then break the ice again.", "break the ice", "_____")).toBe("_____, then _____ again.");
   });
 });

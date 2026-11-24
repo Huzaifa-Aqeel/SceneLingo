@@ -7,6 +7,7 @@ import { judge, makeScene, replyStream, type Scene, type Verdict } from "@/ai/co
 import { Empty } from "@/components/Empty";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { TalkHint } from "@/components/TalkHint";
 import { recordReview } from "@/data/cards";
 import { useCards } from "@/hooks/useCards";
 import { inCategory, parseCategory, practiceUrl } from "@/lib/category";
@@ -14,7 +15,7 @@ import type { LearningCard } from "@/lib/schemas";
 import { pickSeeds, readRecent, rememberSeed } from "@/lib/scenarios";
 import { buildSession } from "@/lib/session";
 import { createSpeaker, listenOnce, speak, speechSupported, stopSpeaking } from "@/lib/speech";
-import { headline, learnerLines, marked, MAX_SILENCES, MAX_TURNS, NUDGES, outcomeOf, ratingOf, type Line, type Outcome } from "@/lib/talk";
+import { buildHints, headline, learnerLines, marked, MAX_SILENCES, MAX_TURNS, NUDGES, outcomeOf, ratingOf, type Line, type Outcome } from "@/lib/talk";
 import { effectiveKind, isSentenceCard } from "@/lib/text";
 import { cn } from "@/lib/utils";
 
@@ -49,6 +50,7 @@ export default function Talk({ user }: { user: User }) {
   const [error, setError] = useState("");
   const [verdict, setVerdict] = useState<Verdict | null>(null);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
+  const [hintsShown, setHintsShown] = useState(0);   // how many hints the learner has asked for
 
   const stop = useRef(false);
   const listener = useRef<ReturnType<typeof listenOnce> | null>(null);
@@ -66,7 +68,7 @@ export default function Talk({ user }: { user: User }) {
 
   // Set the scene for an expression.
   const prepare = useCallback(async (c: LearningCard) => {
-    setPhase("preparing"); setError(""); setScene(null); setLines([]); linesRef.current = []; setCaption(""); setInterim(""); setVerdict(null); setOutcome(null);
+    setPhase("preparing"); setError(""); setScene(null); setLines([]); linesRef.current = []; setCaption(""); setInterim(""); setVerdict(null); setOutcome(null); setHintsShown(0);
     stop.current = false;
     try {
       const s = await makeScene({ app, card: forModel(c), seeds: pickSeeds(c.category, readRecent()) });
@@ -90,6 +92,7 @@ export default function Talk({ user }: { user: User }) {
   }, [cards, params, cat, prepare]);
 
   const talkCard = useMemo(() => (card ? forModel(card) : null), [card]);
+  const hints = useMemo(() => (card ? buildHints(card) : []), [card]);
 
   const finish = useCallback(async (c: LearningCard, s: Scene) => {
     silence();
@@ -193,6 +196,7 @@ export default function Talk({ user }: { user: User }) {
             <div className="mt-8 space-y-3">
               {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
               <Button size="lg" className="h-14 w-full text-base" onClick={() => void run()}><Mic className="size-5" /> Start talking</Button>
+              <TalkHint hints={hints} shown={hintsShown} onMore={() => setHintsShown((n) => n + 1)} />
             </div>
           ) : (
             <div className="mt-8 flex flex-col items-center gap-4">
@@ -201,6 +205,7 @@ export default function Talk({ user }: { user: User }) {
               </div>
               <p role="status" className="font-medium">{turn === "listening" ? "Listening…" : turn === "thinking" ? "Thinking…" : `${scene.partnerName} is speaking…`}</p>
               <p className="min-h-12 text-balance text-muted-foreground" aria-live="polite">{turn === "listening" ? interim : caption}</p>
+              <TalkHint hints={hints} shown={hintsShown} onMore={() => setHintsShown((n) => n + 1)} />
             </div>
           )}
         </div>

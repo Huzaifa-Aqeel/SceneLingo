@@ -139,9 +139,20 @@ try {
   check("the scene is set up and shown, with a Start button", await until(async () => /house party/.test(await text()) && (await page.getByRole("button", { name: /Start talking/ }).count()) === 1, 15000), await text());
   check("the scene was asked for once, and its situation is not the card's own sentence", calls.scene === 1 && !/Let's break the ice before the meeting/.test(await text()));
   await shot("02-scene");
+
+  // ---- hints: one quiet button, each press a little more, never the answer
+  check("a single quiet hint button is offered, and no hint is shown yet", (await page.getByRole("button", { name: "Need a hint?" }).count()) === 1 && !/Idea/i.test(await text()));
+  await page.getByRole("button", { name: "Need a hint?" }).click();
+  check("the first hint is the idea, in words that don't give the expression away", await until(async () => /Idea\s*To start a conversation in a social setting/i.test(await text()), 3000) && !/break the ice/i.test(await text()), await text());
+  await page.getByRole("button", { name: "Another hint" }).click();
+  check("the second hint is a sentence with a gap", await until(async () => /Sentence\s*An example with _____\./i.test(await text()), 3000) && !/break the ice/i.test(await text()), await text());
+  await page.getByRole("button", { name: "Another hint" }).click();
+  check("the third hint is the shape of the answer, and then the button goes away", await until(async () => /Clue\s*3 words, starting with “b”/i.test(await text()) && (await page.getByRole("button", { name: /hint/i }).count()) === 0, 3000) && !/break the ice/i.test(await text()), await text());
+  await shot("02b-hints");
   await page.getByRole("button", { name: /Start talking/ }).click();
   check("the partner speaks first", await until(async () => JSON.parse((await ss("spoken")) || "[]").includes(SCENE.openingLine), 5000), await ss("spoken"));
   check("the screen shows a clear state while it runs", await until(async () => /Listening|Thinking|is speaking/.test(await text()), 5000), await text());
+  check("the hints stay visible during the conversation", /Clue\s*3 words/i.test(await text()));
   await shot("03-live");
   check("the conversation ends by itself after three turns and shows the result", await until(async () => /You used it/.test(await text()), 20000), await text());
   const spoken = JSON.parse((await ss("spoken")) || "[]");

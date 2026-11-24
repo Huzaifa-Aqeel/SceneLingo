@@ -40,3 +40,36 @@ export function marked(text: string, target: string): { text: string; on: boolea
 export const NUDGES = ["Sorry, I didn't catch that.", "Are you still there?"];
 
 export const headline = (o: Outcome): string => (o === "used" ? "You used it" : o === "similar" ? "You said it another way" : "Not this time");
+
+// ---------------------------------------------------------------- hints (they point at the expression without giving it away)
+export interface Hint { label: string; text: string }
+interface HintCard { selectedText: string; meaningEn: string; exampleSentences: readonly string[]; sourceSentence: string }
+
+const clean = (s: string) => s.replace(/^[\p{P}\s]+|[\p{P}\s]+$/gu, "");
+
+// `text` with every place the expression (or a form of it) appears replaced by `mark`.
+export function hideTerm(text: string, term: string, mark: string): string {
+  let out = "", at = 0;
+  for (const [a, b] of termRanges(text, term)) { out += text.slice(at, a) + mark; at = b; }
+  return out + text.slice(at);
+}
+
+// Up to three hints, from the gentlest to the strongest: the idea, a sentence with a gap, the shape of the answer.
+export function buildHints(card: HintCard): Hint[] {
+  const t = clean(card.selectedText);
+  const out: Hint[] = [];
+
+  const idea = hideTerm(card.meaningEn.trim().replace(/\.$/, ""), t, "…");
+  if (idea) out.push({ label: "Idea", text: idea });
+
+  // A sentence that uses the expression, with the expression left blank (a new example first, the saved line otherwise).
+  const gap = [...card.exampleSentences, card.sourceSentence]
+    .filter((s) => s.trim() && termRanges(s, t).length > 0)
+    .map((s) => hideTerm(s.trim(), t, "_____"))[0];
+  if (gap) out.push({ label: "Sentence", text: gap });
+
+  const parts = t.split(/\s+/).filter(Boolean);
+  const first = t[0] ?? "";
+  out.push({ label: "Clue", text: parts.length > 1 ? `${parts.length} words, starting with “${first}”` : `1 word, ${t.length} letters, starting with “${first}”` });
+  return out;
+}
