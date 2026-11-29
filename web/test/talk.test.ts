@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AIError, AIErrorCode } from "firebase/ai";
 import { streamHybrid, type StreamAskable } from "@/ai/hybrid";
-import { buildJudgePrompt, buildReplyPrompt, buildScenePrompt, SCENE_ORDER, sceneSchema, structuredConfig, validateScene, validateVerdict, type Scene, type TalkCard } from "@/ai/conversation";
+import { buildJudgePrompt, buildReplyPrompt, buildScenePrompt, JUDGE_ORDER, judgeSchema, SCENE_ORDER, sceneSchema, structuredConfig, validateScene, validateVerdict, type Scene, type TalkCard } from "@/ai/conversation";
 import { menuFor, SEEDS } from "@/lib/scenarios";
 import { createSpeaker, listenOnce, pickVoice, QUIET_LIMIT_MS, speak, takeSentences } from "@/lib/speech";
 import { buildHints, headline, hideTerm, learnerLines, marked, outcomeOf, ratingOf, saidIn, type Judgement, type Line } from "@/lib/talk";
@@ -88,6 +88,12 @@ describe("the scene", () => {
     expect(cloud.required).toEqual(device.required);
     expect(cfg.inCloudParams.generationConfig.responseMimeType).toBe("application/json");
   });
+  it("puts the learner in the position the moment belongs to, not the opposite one", () => {
+    const p = buildScenePrompt(card, menu);
+    expect(p).toMatch(/Put the learner in the position the moment belongs to, not the opposite one/);
+    expect(p).toMatch(/beyond your skills, the learner is the one who lacks the skill/);
+    expect(p).toMatch(/the learner's position in it/);
+  });
   it("does not keep the moment (it only guides the choice) and does not require it", () => {
     expect(validateScene(raw({ moment: "voicing a hunch" }), card, menu)).not.toHaveProperty("moment");
     expect(validateScene(raw(), card, menu).seedKey).toBe(SEEDS[7]!.key);
@@ -140,7 +146,7 @@ describe("the partner", () => {
 
 describe("the verdict", () => {
   const lines: Line[] = [{ who: "learner", text: "I want to patch things up with her." }];
-  const raw = (over: object = {}) => JSON.stringify({ expressionUse: "not_used", meaningConveyed: "yes", meaningWords: "patch things up with her", feedback: "Good, natural reply.", betterVersion: "I'll try to smooth things over.", ...over });
+  const raw = (over: object = {}) => JSON.stringify({ reading: "She wants to make peace with her.", expressionUse: "not_used", usedWords: "", meaningConveyed: "yes", meaningWords: "patch things up with her", feedback: "Good, natural reply.", betterVersion: "I'll try to smooth things over.", ...over });
   it("keeps a quote only if the learner really said it", () => {
     expect(validateVerdict(raw(), lines).meaningWords).toBe("patch things up with her");
     expect(validateVerdict(raw({ meaningWords: "make amends" }), lines).meaningWords).toBeNull();
@@ -164,11 +170,36 @@ describe("the verdict", () => {
     expect(p).toMatch(/must be in English, make sense in this situation/);
     expect(p).toMatch(/mostly another language, a mix of languages/);
     expect(p).toMatch(/even if its words appear/);
+    expect(p).toMatch(/Never name the other language/);
+  });
+  it("tells the judge that other grammatical frames are fine, including negation, and what to do about one-way expressions", () => {
+    const p = buildJudgePrompt(scene, card, lines);
+    expect(p).toMatch(/First work out what the learner actually meant, in plain English, with any negation or question resolved/);
+    expect(p).toContain('"It is not outside my wheelhouse" means "This is within my skills"');
+    for (const frame of ["another tense or number", "a different pronoun or determiner", "negation or double negation", "a question", "a conditional or modal", "reported speech", "the passive", "extra words inside it", "a different word order"]) expect(p).toContain(frame);
+    expect(p).toMatch(/Do not mark an answer wrong only because it does not look like the dictionary form/);
+    expect(p).toMatch(/only work in one polarity \(such as "not bat an eye"/);
+    expect(p.indexOf("- reading:")).toBeLessThan(p.indexOf("- expressionUse:")); // restate first, then judge
+  });
+  it("writes the reading first, requires both quotes (empty when they do not apply), and orders keys for the cloud only", () => {
+    const json = (x: unknown) => (x as { toJSON(): Record<string, unknown> }).toJSON();
+    const plain = json(judgeSchema()), cloud = json(judgeSchema({ forCloud: true }));
+    expect(Object.keys(plain.properties as object)).toEqual([...JUDGE_ORDER]);
+    expect(plain.required).toEqual([...JUDGE_ORDER]);       // nothing is optional, so the quotes cannot be left out
+    expect(plain).not.toHaveProperty("propertyOrdering");
+    expect(cloud.propertyOrdering).toEqual([...JUDGE_ORDER]);
+  });
+  it("treats an empty quote as no quote, and keeps the reading", () => {
+    const v = validateVerdict(raw({ usedWords: "", meaningConveyed: "no", meaningWords: "" }), lines);
+    expect(v.usedWords).toBeNull();
+    expect(v.meaningWords).toBeNull();
+    expect(v.reading).toBe("She wants to make peace with her.");
+    expect(validateVerdict(raw({ reading: undefined }), lines).reading).toBe(""); // a missing reading is tolerated
   });
   it("gives each type its own question, and falls back to the meaning when a scene has no goal", () => {
     const word = { ...card, category: "vocabulary", selectionKind: "word", selectedText: "groggy" };
     const slang = { ...card, category: "slang" };
-    expect(buildJudgePrompt(scene, word, lines)).toMatch(/It is a word: .*grammatical form/);
+    expect(buildJudgePrompt(scene, word, lines)).toMatch(/It is a word: .*right word.*Another tense or number of the word is fine/);
     expect(buildJudgePrompt(scene, slang, lines)).toMatch(/Slang at a formal moment does not fit/);
     expect(buildJudgePrompt({ ...scene, goal: "" }, card, lines)).toContain(`What the learner needed to get across: ${card.meaningEn}`);
   });

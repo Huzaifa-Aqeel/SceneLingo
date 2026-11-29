@@ -10,7 +10,7 @@ import { buildPrompt as buildTranslatePrompt, translationSchema, validateTransla
 const env = Object.fromEntries(
   ["../../.env.local", "../../.env.development.local"].flatMap((f) => {
     const p = path.resolve(import.meta.dirname, f);
-    return fs.existsSync(p) ? fs.readFileSync(p, "utf8").split("\n").filter((l) => l.includes("=") && !l.startsWith("#")).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1).trim()]) : [];
+    return fs.existsSync(p) ? fs.readFileSync(p, "utf8").split("\n").map((l) => l.trim()).filter((l) => l.includes("=") && !l.startsWith("#")).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1).trim()]) : [];
   })
 ) as Record<string, string>;
 
@@ -22,7 +22,9 @@ async function appCheckToken() {
   const r = await fetch(`https://firebaseappcheck.googleapis.com/v1/projects/${env.VITE_FIREBASE_PROJECT_ID}/apps/${env.VITE_FIREBASE_APP_ID}:exchangeDebugToken?key=${env.VITE_FIREBASE_API_KEY}`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ debug_token: env.VITE_APPCHECK_DEBUG_TOKEN }),
   });
-  return ((await r.json()) as { token: string }).token;
+  const j = (await r.json()) as { token?: string; error?: { message?: string } };
+  if (!j.token) throw new Error(`App Check debug token exchange failed (HTTP ${r.status}): ${j.error?.message ?? "no token returned"}`);
+  return j.token;
 }
 async function generate(prompt: string, schema: unknown, token: string) {
   const r = await fetch(`https://firebasevertexai.googleapis.com/v1beta/projects/${env.VITE_FIREBASE_PROJECT_ID}/models/${MODEL}:generateContent`, {
