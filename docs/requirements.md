@@ -1099,19 +1099,19 @@ A **Talk it out** mode lets the learner use a saved word or phrase in a spoken c
 
 **Hints:** The scene card never names the expression. One quiet **Need a hint?** button is available before and during the conversation. Each press reveals one more hint, from the gentlest to the strongest, and they stay on screen: (1) **Idea**, the card's meaning with any words of the expression masked; (2) **Sentence**, an example sentence (or the saved subtitle) that uses the expression, with the expression replaced by a gap; (3) **Clue**, the number of words (or letters, for a single word) and the first letter. No hint ever shows the expression itself, in any word form. Using hints does not change the result.
 
-**Result:** the verdict separates two questions, and the model is never allowed to answer the first one alone.
+**Result:** the model reads the whole answer and decides how the expression was used. Finding the words is not enough: the answer must be in English, make sense in the situation, and use the expression as a natural part of a sentence. Two guards stay in code. The words must really be in the learner's own lines (other tenses, plurals and irregular forms count: told, telling and tells all match "Something tells me"), so the model can never turn "not said" into "used". And the idea counts as got across only if the model quotes words the learner really said.
 
-1. *Were the expression's words said?* This is decided in code from the learner's own lines. Other tenses, plurals and irregular forms count (told, telling and tells all match "Something tells me"). The model can never turn "not said" into "used".
-2. *Was it used rightly, or was the idea got across?* The model is given the expression, its type, its meaning, the situation, the goal and the transcript, plus one line about what a good use looks like for that type: a word is checked for the right word and form, an idiom for its figurative rather than literal meaning, an expression for doing its job, and slang for meaning and tone. It must quote the learner's own words for anything it claims, and a quote the learner did not say is discarded.
+The judge is given the expression, its type, its meaning, the situation, the goal and the transcript, plus one line about what a good use looks like for that type (a word is checked for the right word and form, an idiom for its figurative rather than literal meaning, an expression for doing its job, slang for meaning and tone). It is told that speech recognition may produce nonsense when someone speaks another language, and that such an answer is not a correct use even when the expression's words appear.
 
 | Result | When | Recorded as |
 |---|---|---|
-| **You used it** | The words were said, and the verdict does not reject them with a real quote | good |
-| **Used, but it didn't fit here** | The words were said, and the model says the use is wrong and quotes the learner's own words around the expression | again |
-| **Right idea, different words** | The words were not said, but the model says the goal was got across and quotes the learner's words | again |
-| **Not this time** | Neither | again |
+| **You used it** | The words were said, and the model says they were used correctly | good |
+| **Used, but it didn't fit here** | The words were said, and the model says the use was wrong (wrong meaning, literal instead of figurative, not English, or senseless around it) | again |
+| **Right idea, different words** | The model says the goal was got across and quotes the learner's own words | again |
+| **Not this time** | None of the above | again |
+| **We couldn't check this one** | The verdict could not be obtained at all | not recorded |
 
-If the verdict cannot be obtained, saying the words counts as using them. The result shows the learner's lines with the expression marked, the quote behind the result where there is one, a short coach note, and one better sentence. Buttons: Another scene, Back to Practice.
+Without a verdict nothing is credited. The result shows the learner's lines with the expression marked, the quote behind the result where there is one, a short coach note, and one better sentence. Buttons: Another scene, Back to Practice.
 
 **Recording:** one review event with mode `conversation`, rated good only when the expression was used correctly, and again otherwise. It updates the card's statistics like other practice, but it does not move the card's review date. A conversation in which nothing was heard is not recorded.
 

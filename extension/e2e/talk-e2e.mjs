@@ -106,7 +106,11 @@ await page.route("https://firebasevertexai.googleapis.com/**", async (route) => 
   const url = route.request().url();
   const body = route.request().postData() || "";
   const json = (o) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ candidates: [{ content: { role: "model", parts: [{ text: JSON.stringify(o) }] }, finishReason: "STOP" }], usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 10, totalTokenCount: 20 } }) });
-  if (/speaking coach/.test(body)) { calls.judge++; calls.judgeBody = body; return json(VERDICT); }
+  if (/speaking coach/.test(body)) {
+    calls.judge++; calls.judgeBody = body;
+    if (!VERDICT) return route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: { code: 500, message: "boom", status: "INTERNAL" } }) }); // the judge is down
+    return json(VERDICT);
+  }
   if (/realistic scenes/.test(body)) { calls.scene++; calls.sceneBody = body; return json(SCENE); }
   if (url.includes("streamGenerateContent")) {
     calls.reply++;
@@ -227,13 +231,28 @@ try {
   await shot("06-misused");
   check("a wrong use is recorded as again", await until(async () => (await events()).filter((x) => x.mode === "conversation" && x.rating === "again").length === 3, 8000));
 
-  // ---- a rejection the model cannot back up with the learner's own words is not trusted
-  VERDICT = { expressionUse: "incorrect", usedWords: "words nobody said", meaningConveyed: "no", meaningWords: null, feedback: "Nice try.", betterVersion: "I'll try to break the ice with a joke." };
+  // ---- the words are there, but the answer is in another language: the model's reading of the whole answer decides
+  VERDICT = { expressionUse: "incorrect", usedWords: null, meaningConveyed: "no", meaningWords: null, feedback: "Most of your answer was not in English. Try answering in English.", betterVersion: "I'll try to break the ice with a joke." };
+  const eventsBeforeUrdu = (await events()).filter((x) => x.mode === "conversation").length;
+  await page.goto(`${SITE}/practice/talk?card=seed0`);
+  await setScript(["break the ice mera dost bohat acha hai"]);
+  await page.getByRole("button", { name: /Start talking/ }).click({ timeout: 15000 });
+  await tapDone(1);
+  check("the expression's words in a mostly-foreign answer get no credit", await until(async () => /Used, but it didn't fit here/.test(await text()) && !/You used it/.test(await text()) && /answering in English/.test(await text()), 20000), await text());
+  check("the judge was told the answer must be in English", /must be in English/.test(calls.judgeBody) && /another language/.test(calls.judgeBody));
+  check("that answer is recorded as again", await until(async () => (await events()).filter((x) => x.mode === "conversation").length === eventsBeforeUrdu + 1 && (await events()).filter((x) => x.mode === "conversation" && x.rating === "again").length === 4, 8000));
+
+  // ---- the judge is down: nothing is credited and nothing is recorded
+  VERDICT = null;
+  const eventsBeforeDown = (await events()).filter((x) => x.mode === "conversation").length;
   await page.goto(`${SITE}/practice/talk?card=seed0`);
   await setScript(["I wanted to break the ice."]);
   await page.getByRole("button", { name: /Start talking/ }).click({ timeout: 15000 });
   await tapDone(1);
-  check("a rejection without a real quote leaves the credit alone", await until(async () => /You used it/.test(await text()), 20000), await text());
+  check("when the answer cannot be checked it says so, and does not claim success", await until(async () => /We couldn't check this one/.test(await text()) && !/You used it/.test(await text()), 20000), await text());
+  await sleep(2000);
+  check("an answer that could not be checked is not recorded", (await events()).filter((x) => x.mode === "conversation").length === eventsBeforeDown);
+  VERDICT = GOOD;
 
   // ---- Talk it out from a card's own page: a conversation about that card, not a sampled one
   await page.goto(`${SITE}/collection/seed1`);

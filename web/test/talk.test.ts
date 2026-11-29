@@ -160,6 +160,10 @@ describe("the verdict", () => {
     expect(p).toMatch(/figurative meaning, not a literal one/);
     expect(p).toMatch(/Check that the phrase is used as a whole/);
     expect(p).toMatch(/copied exactly from their lines/);
+    expect(p).toMatch(/Judge the learner's whole answer, not only whether the words appear/);
+    expect(p).toMatch(/must be in English, make sense in this situation/);
+    expect(p).toMatch(/mostly another language, a mix of languages/);
+    expect(p).toMatch(/even if its words appear/);
   });
   it("gives each type its own question, and falls back to the meaning when a scene has no goal", () => {
     const word = { ...card, category: "vocabulary", selectionKind: "word", selectedText: "groggy" };
@@ -170,12 +174,28 @@ describe("the verdict", () => {
   });
 });
 
-describe("the outcome is decided by what was said", () => {
+describe("the outcome is decided by the model's reading of the whole answer", () => {
   const said = (t: string): Line[] => [{ who: "partner", text: "Hi" }, { who: "learner", text: t }];
   const verdict = (over: Partial<Judgement> = {}): Judgement => ({ expressionUse: "not_used", usedWords: null, meaningConveyed: "no", meaningWords: null, ...over });
-  it("counts the words used, in a normal form, as used", () => {
-    expect(outcomeOf(said("I will smooth things over tomorrow"), "smooth things over", "phrase", null)).toBe("used");
-    expect(outcomeOf(said("She smoothed things over quickly"), "smooth things over", "phrase", null)).toBe("used");
+  const correct = verdict({ expressionUse: "correct" });
+  it("credits the expression only when its words are there and the model says it was used correctly", () => {
+    expect(outcomeOf(said("I will smooth things over tomorrow"), "smooth things over", "phrase", correct)).toBe("used");
+    expect(outcomeOf(said("She smoothed things over quickly"), "smooth things over", "phrase", correct)).toBe("used");
+  });
+  it("finding the words is not enough: a model that says the use was wrong, or not really there, gives no credit", () => {
+    const line = said("monkey see monkey do mera dost bohat acha hai"); // the expression inside another language
+    expect(outcomeOf(line, "monkey see, monkey do", "phrase", verdict({ expressionUse: "incorrect" }))).toBe("misused");
+    expect(outcomeOf(line, "monkey see, monkey do", "phrase", verdict({ expressionUse: "not_used" }))).toBe("missed");
+    expect(outcomeOf(line, "monkey see, monkey do", "phrase", correct)).toBe("used"); // only the model's own "correct" gives credit
+  });
+  it("a wrong use is a wrong use with or without a quote", () => {
+    const line = said("Something tells me I went to the store yesterday");
+    expect(outcomeOf(line, "something tells me", "phrase", verdict({ expressionUse: "incorrect", usedWords: "I went to the store yesterday" }))).toBe("misused");
+    expect(outcomeOf(line, "something tells me", "phrase", verdict({ expressionUse: "incorrect" }))).toBe("misused");
+  });
+  it("never lets the model turn 'not said' into 'used'", () => {
+    expect(outcomeOf(said("Nothing really"), "smooth things over", "phrase", correct)).toBe("missed");
+    expect(outcomeOf(said("Nothing really"), "smooth things over", "phrase", verdict({ expressionUse: "incorrect" }))).toBe("missed");
   });
   it("counts the idea got across only when the model quotes words the learner said", () => {
     const v = verdict({ meaningConveyed: "yes", meaningWords: "patch things up" });
@@ -183,26 +203,16 @@ describe("the outcome is decided by what was said", () => {
     expect(outcomeOf(said("I want to talk to her"), "smooth things over", "phrase", v)).toBe("missed"); // the quote is not in what was said
     expect(outcomeOf(said("I want to patch things up"), "smooth things over", "phrase", verdict({ meaningConveyed: "yes" }))).toBe("missed"); // no quote
     expect(outcomeOf(said("I want to patch things up"), "smooth things over", "phrase", verdict())).toBe("missed");
-    expect(outcomeOf(said("I want to patch things up"), "smooth things over", "phrase", null)).toBe("missed");
   });
-  it("never lets the model turn 'not said' into 'used'", () => {
-    const claim = verdict({ expressionUse: "correct", usedWords: "nothing really", meaningConveyed: "yes", meaningWords: "nothing really" });
-    expect(outcomeOf(said("Nothing really"), "smooth things over", "phrase", claim)).toBe("idea");
-  });
-  it("finds a used expression wrong only when the model says so and quotes the learner", () => {
-    const line = said("Something tells me I went to the store yesterday");
-    expect(outcomeOf(line, "something tells me", "phrase", verdict({ expressionUse: "incorrect", usedWords: "Something tells me I went to the store yesterday" }))).toBe("misused");
-    expect(outcomeOf(line, "something tells me", "phrase", verdict({ expressionUse: "incorrect", usedWords: "I went to the store yesterday" }))).toBe("used"); // the quote must contain the expression itself
-    expect(outcomeOf(line, "something tells me", "phrase", verdict({ expressionUse: "incorrect" }))).toBe("used"); // a rejection without a quote is not trusted
-    expect(outcomeOf(line, "something tells me", "phrase", verdict({ expressionUse: "incorrect", usedWords: "made up words" }))).toBe("used");
-    expect(outcomeOf(line, "something tells me", "phrase", verdict({ expressionUse: "correct" }))).toBe("used");
-    expect(outcomeOf(line, "something tells me", "phrase", null)).toBe("used"); // no verdict: the words were there
+  it("without a verdict nothing is credited and nothing is recorded", () => {
+    expect(outcomeOf(said("I will smooth things over tomorrow"), "smooth things over", "phrase", null)).toBe("unchecked");
+    expect(outcomeOf(said("I want to patch things up"), "smooth things over", "phrase", null)).toBe("unchecked");
   });
   it("only a correct use counts as good", () => {
     expect([ratingOf("used"), ratingOf("idea"), ratingOf("misused"), ratingOf("missed")]).toEqual(["good", "again", "again", "again"]);
   });
   it("has a headline for each outcome", () => {
-    expect(["used", "idea", "misused", "missed"].map((o) => headline(o as never))).toEqual(["You used it", "Right idea, different words", "Used, but it didn't fit here", "Not this time"]);
+    expect(["used", "idea", "misused", "missed", "unchecked"].map((o) => headline(o as never))).toEqual(["You used it", "Right idea, different words", "Used, but it didn't fit here", "Not this time", "We couldn't check this one"]);
   });
   it("checks quotes without caring about capitals or punctuation", () => {
     expect(saidIn(said("Well, I'll Patch things up!"), "patch things up")).toBe(true);

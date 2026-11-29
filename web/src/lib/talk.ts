@@ -12,9 +12,9 @@ export function transcript(lines: readonly Line[], partnerName: string): string 
   return lines.map((l) => `${l.who === "partner" ? partnerName : "Learner"}: ${l.text}`).join("\n");
 }
 
-export type Outcome = "used" | "idea" | "misused" | "missed";
+export type Outcome = "used" | "idea" | "misused" | "missed" | "unchecked";
 
-// What the judge said about the learner's lines. Both quotes are only kept when the learner really said them.
+// What the judge said about the learner's answer. The quotes are only kept when the learner really said them.
 export interface Judgement {
   expressionUse: "correct" | "incorrect" | "not_used";
   usedWords: string | null;      // the learner's own words around the expression
@@ -30,14 +30,16 @@ export function saidIn(lines: readonly Line[], words: string | null | undefined)
   return w.length > 2 && norm(learnerLines(lines).join(" . ")).includes(w);
 }
 
-// Whether the words were used is found here, in the learner's own lines. The model can only say whether the use
-// was right (and must quote the learner's words around the expression for it), or whether the idea got across
-// (again with a quote).
-// It can never turn "not said" into "used". Without a verdict, finding the words counts as using them.
+// The model reads the whole answer and decides how it was used; finding the words is not enough. Two guards stay in code:
+//  - the model can never turn "not said" into "used": the words must be in the learner's own lines;
+//  - the idea counts as got across only with a quote of words the learner really said.
+// Without a verdict nothing is credited at all: "unchecked", which is not recorded.
 export function outcomeOf(lines: readonly Line[], target: string, kind: string, verdict: Judgement | null): Outcome {
+  if (!verdict) return "unchecked";
   const found = learnerLines(lines).some((t) => usesTerm(t, target, kind));
-  if (found) return verdict?.expressionUse === "incorrect" && saidIn(lines, verdict.usedWords) && usesTerm(verdict.usedWords!, target, kind) ? "misused" : "used";
-  return verdict?.meaningConveyed === "yes" && saidIn(lines, verdict.meaningWords) ? "idea" : "missed";
+  if (found && verdict.expressionUse === "correct") return "used";
+  if (found && verdict.expressionUse === "incorrect") return "misused";
+  return verdict.meaningConveyed === "yes" && saidIn(lines, verdict.meaningWords) ? "idea" : "missed";
 }
 
 // Only a correct use counts as good: getting the idea across, a wrong use, or nothing all count as "again".
@@ -60,7 +62,7 @@ export function marked(text: string, target: string): { text: string; on: boolea
 export const NUDGES = ["Sorry, I didn't catch that.", "Are you still there?"];
 
 export const headline = (o: Outcome): string =>
-  o === "used" ? "You used it" : o === "idea" ? "Right idea, different words" : o === "misused" ? "Used, but it didn't fit here" : "Not this time";
+  o === "used" ? "You used it" : o === "idea" ? "Right idea, different words" : o === "misused" ? "Used, but it didn't fit here" : o === "unchecked" ? "We couldn't check this one" : "Not this time";
 
 // ---------------------------------------------------------------- hints (they point at the expression without giving it away)
 export interface Hint { label: string; text: string }

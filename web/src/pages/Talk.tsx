@@ -110,7 +110,7 @@ export default function Talk({ user }: { user: User }) {
     try { v = await judge({ app, scene: s, card: forModel(c), lines: all }); } catch { /* the result still shows, without the coach's note */ }
     const o = outcomeOf(all, target(c), effectiveKind(c.selectedText, c.selectionKind), v);
     setVerdict(v); setOutcome(o); setPhase("result");
-    void recordReview(user.uid, c, ratingOf(o), "conversation", { schedule: false }).catch(() => {});
+    if (o !== "unchecked") void recordReview(user.uid, c, ratingOf(o), "conversation", { schedule: false }).catch(() => {}); // a conversation that could not be judged is not counted
   }, [silence, user.uid]);
 
   // The conversation: the partner speaks, the learner answers (and taps when done), the partner closes it: MAX_TURNS answer.
@@ -239,7 +239,8 @@ export default function Talk({ user }: { user: User }) {
             </div>
             <p className="mt-3"><strong>{target(card)}</strong> <span className="text-muted-foreground">· {card.meaningEn}</span></p>
             {outcome === "idea" && verdict?.meaningWords && <p className="mt-1 text-sm text-muted-foreground">You said “{verdict.meaningWords}”. That gets the idea across. Next time, try using “{target(card)}”.</p>}
-            {outcome === "misused" && verdict?.usedWords && <p className="mt-1 text-sm text-muted-foreground">You said “{verdict.usedWords}”, but “{target(card)}” doesn't quite fit there.</p>}
+            {outcome === "misused" && <p className="mt-1 text-sm text-muted-foreground">{verdict?.usedWords ? <>You said “{verdict.usedWords}”, but “{target(card)}” doesn't quite fit there.</> : <>“{target(card)}” doesn't quite fit there.</>}</p>}
+            {outcome === "unchecked" && <p className="mt-1 text-sm text-muted-foreground">Something went wrong while checking your answer, so nothing was counted. Try another scene.</p>}
 
             <h2 className="mt-5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">What you said</h2>
             <ul className="mt-1 space-y-1">
