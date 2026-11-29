@@ -94,6 +94,14 @@ describe("the scene", () => {
     expect(p).toMatch(/beyond your skills, the learner is the one who lacks the skill/);
     expect(p).toMatch(/the learner's position in it/);
   });
+  it("makes the visible situation state the facts that decide what the learner should say", () => {
+    const p = buildScenePrompt(card, menu);
+    expect(p).toMatch(/state every fact about the learner that decides what they should say/);
+    expect(p).toMatch(/never has to guess/);
+    expect(p).toMatch(/say outright that you have never done this kind of work/);
+    expect(p).toMatch(/Never leave open whether the learner can or cannot, knows or does not know, agrees or disagrees/);
+    expect(p).toMatch(/may only use facts that are stated in your situation/);
+  });
   it("does not keep the moment (it only guides the choice) and does not require it", () => {
     expect(validateScene(raw({ moment: "voicing a hunch" }), card, menu)).not.toHaveProperty("moment");
     expect(validateScene(raw(), card, menu).seedKey).toBe(SEEDS[7]!.key);
