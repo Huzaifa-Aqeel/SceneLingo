@@ -56,7 +56,8 @@ const target = (c: TalkCard) => c.selectedText.replace(/^[\p{P}\s]+|[\p{P}\s]+$/
 // ---------------------------------------------------------------- the scene
 export const sceneSchema = (menu: readonly Seed[]) =>
   Schema.object({
-    properties: {
+    properties: { // the order is the order the model writes them in: the moment first, so the choice follows from it
+      moment: Schema.string(),
       settingKey: Schema.enumString({ enum: menu.map((s) => s.key) }),
       situation: Schema.string(),
       goal: Schema.string(),
@@ -67,6 +68,7 @@ export const sceneSchema = (menu: readonly Seed[]) =>
   });
 
 const sceneOutput = z.object({
+  moment: z.string().trim().max(160).default(""),
   settingKey: z.string().default(""),
   situation: z.string().trim().min(10).max(320),
   goal: z.string().trim().max(240).default(""),
@@ -74,7 +76,7 @@ const sceneOutput = z.object({
   partnerRole: z.string().trim().min(3).max(60),
   openingLine: z.string().trim().min(3).max(240),
 });
-export type Scene = Omit<z.infer<typeof sceneOutput>, "settingKey"> & { seedKey: string; setting: string };
+export type Scene = Omit<z.infer<typeof sceneOutput>, "settingKey" | "moment"> & { seedKey: string; setting: string };
 
 // What a scene should be like for each kind of expression.
 const SCENE_NOTE: Record<string, string> = {
@@ -93,15 +95,20 @@ export function buildScenePrompt(card: TalkCard, menu: readonly Seed[]): string 
     `The learner is practising this expression: "${t}" (type: ${card.category}; meaning: ${card.meaningEn}).`,
     SCENE_NOTE[card.category] ?? "",
     ``,
-    `Settings to choose from. Pick the ONE where this expression would come up most naturally in a real conversation:`,
-    ...menu.map((s) => `- ${s.key}: ${s.setting}`),
+    `How to choose the setting:`,
+    `1. First work out the moment this expression is for: what a speaker is doing when they say it, in a few words (for example "asking for a favour gently" or "admitting you made a mistake").`,
+    `2. Then pick the ONE setting below that passes both checks:`,
+    `   - The moment fits: in that setting, the learner would have a real reason to do exactly that, without being pushed into it. A setting where they would only answer a factual question does not fit.`,
+    `   - A native speaker would really say it there, in the tone of that setting. Each setting is marked casual, neutral or formal: match the tone of the expression itself, so a casual expression does not go in a formal setting.`,
+    ...menu.map((s) => `- ${s.key} (${s.tone}): ${s.setting}`),
     ``,
-    `Write a scene in that setting where saying the expression would feel natural, but where a good answer is not forced. Never put the expression, or a near copy of it, in the scene.`,
+    `Write a scene in that setting that gives the learner a concrete reason to do that moment, but where a good answer is not forced. Never put the expression, or a near copy of it, in the scene.`,
     ``,
     `Return:`,
+    `- moment: what the expression is for, as worked out in step 1.`,
     `- settingKey: the key of the setting you chose.`,
-    `- situation: one or two short sentences in the second person ("You are ..."), telling the learner where they are and what is happening. Plain English.`,
-    `- goal: one sentence, written for this exact situation, saying what the learner needs to get across to the partner. It describes the idea only, the way you would explain it to a friend, and never uses the expression or a near copy of it. Example: "Tell the waiter politely that your order is wrong and ask for it to be fixed."`,
+    `- situation: one or two short sentences in the second person ("You are ..."), telling the learner where they are and what is happening, so that the moment comes up. Plain English.`,
+    `- goal: one sentence, written for this exact situation, saying what the learner needs to get across to the partner. It describes the same moment, the way you would explain it to a friend, and never uses the expression or a near copy of it. Example: "Tell the waiter politely that your order is wrong and ask for it to be fixed."`,
     `- partnerName: a common first name.`,
     `- partnerRole: who the partner is to the learner, in a few words (for example "your manager").`,
     `- openingLine: what the partner says first, at most 25 words, natural spoken English, ending in a way the learner can answer.`,
@@ -117,7 +124,7 @@ export function validateScene(raw: unknown, card: TalkCard, menu: readonly Seed[
   // The first line must not hand the answer over, and neither may the goal.
   if (!opts.lenient && [r.data.openingLine, r.data.situation, r.data.goal].some((s) => s && usesTerm(s, t, card.selectionKind))) throw new Error("scene_gives_the_answer_away");
   const seed = menu.find((s) => s.key === r.data.settingKey) ?? menu[0]!; // a key that is not on the menu falls back to the first
-  const { settingKey: _k, ...scene } = r.data;
+  const { settingKey: _k, moment: _m, ...scene } = r.data; // the moment only guides the choice, it is not kept
   return { ...scene, seedKey: seed.key, setting: seed.setting };
 }
 

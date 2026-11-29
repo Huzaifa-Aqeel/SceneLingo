@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AIError, AIErrorCode } from "firebase/ai";
 import { streamHybrid, type StreamAskable } from "@/ai/hybrid";
-import { buildJudgePrompt, buildReplyPrompt, buildScenePrompt, validateScene, validateVerdict, type Scene, type TalkCard } from "@/ai/conversation";
+import { buildJudgePrompt, buildReplyPrompt, buildScenePrompt, sceneSchema, validateScene, validateVerdict, type Scene, type TalkCard } from "@/ai/conversation";
 import { menuFor, SEEDS } from "@/lib/scenarios";
 import { createSpeaker, listenOnce, pickVoice, speak, takeSentences } from "@/lib/speech";
 import { buildHints, headline, hideTerm, learnerLines, marked, outcomeOf, ratingOf, saidIn, type Judgement, type Line } from "@/lib/talk";
@@ -60,10 +60,25 @@ describe("the scene", () => {
   it("tells the model only the expression, its type and meaning, and the menu", () => {
     const p = buildScenePrompt(card, menu);
     expect(p).toContain('"smooth things over" (type: idiom; meaning: to fix a disagreement and make people calm again)');
-    for (const s of menu) expect(p).toContain(`${s.key}: ${s.setting}`);
-    expect(p).toMatch(/Pick the ONE where/);
+    for (const s of menu) expect(p).toContain(`${s.key} (${s.tone}): ${s.setting}`);
+    expect(p).toMatch(/pick the ONE setting below/);
     expect(p).toMatch(/Never put the expression/);
     expect(p).not.toMatch(/first met|video|Do not reuse/i); // no saved line, no title
+  });
+  it("chooses by the moment the expression is for, and by tone, before it writes anything", () => {
+    const p = buildScenePrompt(card, menu);
+    expect(p).toMatch(/work out the moment this expression is for/);
+    expect(p).toMatch(/The moment fits/);
+    expect(p).toMatch(/A native speaker would really say it there, in the tone of that setting/);
+    expect(p).toMatch(/casual expression does not go in a formal setting/);
+    expect(p).toMatch(/only answer a factual question/);
+    expect(p.indexOf("- moment:")).toBeLessThan(p.indexOf("- settingKey:")); // the moment is asked for first
+    const order = Object.keys((sceneSchema(menu) as unknown as { toJSON(): { properties: object } }).toJSON().properties);
+    expect(order.slice(0, 3)).toEqual(["moment", "settingKey", "situation"]);
+  });
+  it("does not keep the moment (it only guides the choice) and does not require it", () => {
+    expect(validateScene(raw({ moment: "voicing a hunch" }), card, menu)).not.toHaveProperty("moment");
+    expect(validateScene(raw(), card, menu).seedKey).toBe(SEEDS[7]!.key);
   });
   it("asks for a goal written for this situation, one that never contains the expression", () => {
     const p = buildScenePrompt(card, menu);

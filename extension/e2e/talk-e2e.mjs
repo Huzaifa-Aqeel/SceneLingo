@@ -97,7 +97,7 @@ await page.addInitScript(() => {
 });
 
 // ---- the cloud, mocked
-const SCENE = { settingKey: "party", situation: "You are at a house party where you only know the host. A stranger is standing next to you.", goal: "Start a friendly conversation with the stranger next to you.", partnerName: "Dana", partnerRole: "another guest", openingLine: "Hi! I don't think we've met. How do you know the host?" };
+const SCENE = { moment: "starting a conversation with someone you do not know", settingKey: "party", situation: "You are at a house party where you only know the host. A stranger is standing next to you.", goal: "Start a friendly conversation with the stranger next to you.", partnerName: "Dana", partnerRole: "another guest", openingLine: "Hi! I don't think we've met. How do you know the host?" };
 const GOOD = { expressionUse: "correct", usedWords: "I wanted to break the ice", meaningConveyed: "yes", meaningWords: "I wanted to break the ice, so I came over to say hello", feedback: "You answered naturally and used the expression well.", betterVersion: "I'll try to break the ice with a joke." };
 let VERDICT = GOOD;
 const calls = { scene: 0, reply: 0, judge: 0, sceneBody: "", judgeBody: "" };
@@ -140,7 +140,7 @@ try {
   await setScript(["Hi, I'm a friend of the host.", "I wanted to break the ice, so I came over to say hello.", "Software. And you?"]);
   check("the scene is set up and shown, with a Start button", await until(async () => /house party/.test(await text()) && (await page.getByRole("button", { name: /Start talking/ }).count()) === 1, 15000), await text());
   check("the scene was asked for once, and its situation is not the card's own sentence", calls.scene === 1 && !/Let's break the ice before the meeting/.test(await text()));
-  check("the request asks for a goal and the card's type, and the learner is not shown the goal", /goal: one sentence/.test(calls.sceneBody) && /type: idiom/.test(calls.sceneBody) && !/Start a friendly conversation/.test(await text()));
+  check("the request asks for a goal and the card's type, and the learner is not shown the goal", /goal: one sentence/.test(calls.sceneBody) && /work out the moment/.test(calls.sceneBody) && /\(casual\): a house party/.test(calls.sceneBody) && /type: idiom/.test(calls.sceneBody) && !/Start a friendly conversation/.test(await text()));
   await shot("02-scene");
 
   // ---- hints: one quiet button, each press a little more, never the answer

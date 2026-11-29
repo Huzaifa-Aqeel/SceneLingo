@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildJudgePrompt, buildScenePrompt, judgeSchema, sceneSchema, validateScene, validateVerdict, type Scene, type TalkCard } from "@/ai/conversation";
-import { menuFor } from "@/lib/scenarios";
+import { menuFor, SEEDS } from "@/lib/scenarios";
 import { outcomeOf, type Line } from "@/lib/talk";
 import { usesTerm } from "@/lib/usesTerm";
 
@@ -56,7 +56,7 @@ describe.skipIf(!live)("Talk it out, real cloud model", () => {
       const menu = menuFor(card.category, [], []);
       const raw = await generate(buildScenePrompt(card, menu), asJson(sceneSchema(menu)), token);
       const scene = validateScene(raw, card, menu);
-      console.log(`\n${card.selectedText}: [${scene.seedKey}]\n  situation: ${scene.situation}\n  goal:      ${scene.goal}\n  opening:   ${scene.partnerName}: ${scene.openingLine}`);
+      console.log(`\n${card.selectedText}: [${scene.seedKey}] (${SEEDS.find((x) => x.key === scene.seedKey)?.tone})\n  situation: ${scene.situation}\n  goal:      ${scene.goal}\n  opening:   ${scene.partnerName}: ${scene.openingLine}`);
       expect(scene.goal.length).toBeGreaterThan(10);
       expect(usesTerm(scene.goal, card.selectedText, card.selectionKind)).toBe(false);
     }, 60_000);
