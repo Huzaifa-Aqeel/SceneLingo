@@ -15,17 +15,46 @@ const FLEX = new Set(
 const WORD = /[\p{L}]+(?:['’][\p{L}]+)?/gu;
 const words = (s: string): string[] => (String(s ?? "").normalize("NFKC").toLowerCase().replace(/’/g, "'").match(WORD) ?? []);
 
-// The forms a word's stem can take: "stop" -> stop, stopp; "carry" -> carry, carr; "wake" -> wake, wak.
+// Irregular verbs: the forms that endings can't produce ("told" for tell). Each form maps back to its base.
+const IRREGULAR: Record<string, string[]> = {
+  tell: ["told"], get: ["got", "gotten"], take: ["took", "taken"], give: ["gave", "given"], make: ["made"], go: ["went", "gone"],
+  see: ["saw", "seen"], come: ["came"], say: ["said"], think: ["thought"], bring: ["brought"], catch: ["caught"], keep: ["kept"],
+  leave: ["left"], lose: ["lost"], break: ["broke", "broken"], speak: ["spoke", "spoken"], run: ["ran"], know: ["knew", "known"],
+  feel: ["felt"], hold: ["held"], find: ["found"], hear: ["heard"], mean: ["meant"], pay: ["paid"], sell: ["sold"], send: ["sent"],
+  stand: ["stood"], understand: ["understood"], win: ["won"], write: ["wrote", "written"], draw: ["drew", "drawn"], fall: ["fell", "fallen"],
+  buy: ["bought"], teach: ["taught"], build: ["built"], begin: ["began", "begun"], drive: ["drove", "driven"], eat: ["ate", "eaten"],
+  forget: ["forgot", "forgotten"], grow: ["grew", "grown"], hide: ["hid", "hidden"], lead: ["led"], meet: ["met"], rise: ["rose", "risen"],
+  shake: ["shook", "shaken"], sit: ["sat"], sleep: ["slept"], spend: ["spent"], steal: ["stole", "stolen"], swim: ["swam", "swum"],
+  throw: ["threw", "thrown"], wake: ["woke", "woken"], wear: ["wore", "worn"], put: ["put"], let: ["let"], cut: ["cut"], hit: ["hit"],
+  lay: ["laid"], lend: ["lent"], ride: ["rode", "ridden"], ring: ["rang", "rung"], sing: ["sang", "sung"], sink: ["sank", "sunk"],
+  strike: ["struck"], swear: ["swore", "sworn"], tear: ["tore", "torn"], bite: ["bit", "bitten"], blow: ["blew", "blown"], choose: ["chose", "chosen"],
+  deal: ["dealt"], dig: ["dug"], fly: ["flew", "flown"], freeze: ["froze", "frozen"], hang: ["hung"], hurt: ["hurt"], light: ["lit"],
+  fight: ["fought"], seek: ["sought"], shoot: ["shot"], shut: ["shut"], slide: ["slid"], stick: ["stuck"], sweep: ["swept"], weep: ["wept"],
+};
+const BASE = new Map<string, string>();
+for (const [base, forms] of Object.entries(IRREGULAR)) for (const f of forms) BASE.set(f, base);
+
+// The forms a word's stem can take: "stop" -> stop, stopp; "carry" -> carry, carr; "wake" -> wake, wak; "tells" -> tells, tell.
 function stems(w: string): string[] {
   const s = new Set([w]);
-  if (/[ey]$/.test(w) && w.length > 3) s.add(w.slice(0, -1));
-  if (/[^aeiou]$/.test(w) && w.length >= 3) s.add(w + w.slice(-1));
+  if (w.length > 3 && w.endsWith("s") && !w.endsWith("ss")) { // a third-person or plural form: tells, watches, carries
+    s.add(w.slice(0, -1));
+    if (w.endsWith("es")) s.add(w.slice(0, -2));
+    if (w.endsWith("ies")) s.add(`${w.slice(0, -3)}y`);
+  }
+  for (const x of [...s]) {
+    if (/[ey]$/.test(x) && x.length > 3) s.add(x.slice(0, -1));
+    if (/[^aeiou]$/.test(x) && x.length >= 3) s.add(x + x.slice(-1));
+  }
   return [...s];
 }
 
+const endsLike = (token: string, word: string) => stems(word).some((st) => SUFFIXES.some((suf) => token === st + suf));
+
 export function formOf(token: string, word: string): boolean {
   if (token === word) return true;
-  return stems(word).some((st) => SUFFIXES.some((suf) => token === st + suf));
+  const t = BASE.get(token) ?? token, w = BASE.get(word) ?? word; // "told" and "tell" are the same word
+  return t === w || endsLike(token, word) || endsLike(t, w);
 }
 
 // kind "sentence": the whole line is the selection and examples can't reuse it, so nothing is required.

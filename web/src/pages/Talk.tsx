@@ -101,7 +101,7 @@ export default function Talk({ user }: { user: User }) {
     setPhase("finishing");
     let v: Verdict | null = null;
     try { v = await judge({ app, scene: s, card: forModel(c), lines: all }); } catch { /* the result still shows, without the coach's note */ }
-    const o = outcomeOf(all, target(c), effectiveKind(c.selectedText, c.selectionKind), v?.similarExpression ?? null);
+    const o = outcomeOf(all, target(c), effectiveKind(c.selectedText, c.selectionKind), v);
     setVerdict(v); setOutcome(o); setPhase("result");
     void recordReview(user.uid, c, ratingOf(o), "conversation", { schedule: false }).catch(() => {});
   }, [silence, user.uid]);
@@ -222,11 +222,12 @@ export default function Talk({ user }: { user: User }) {
         <div className="space-y-4">
           <div className="rounded-3xl bg-card p-6 shadow-[0_2px_16px_-4px_rgb(0_0_0/0.15)]">
             <div className="flex items-center gap-2">
-              <span className={cn("grid size-8 place-items-center rounded-full text-primary-foreground", outcome === "missed" ? "bg-warning" : "bg-success")}>{outcome === "missed" ? "·" : <Check className="size-5" aria-hidden />}</span>
+              <span className={cn("grid size-8 place-items-center rounded-full text-primary-foreground", outcome === "used" ? "bg-success" : outcome === "idea" ? "bg-primary" : "bg-warning")}>{outcome === "used" || outcome === "idea" ? <Check className="size-5" aria-hidden /> : "·"}</span>
               <h1 className="text-2xl font-bold">{headline(outcome)}</h1>
             </div>
             <p className="mt-3"><strong>{target(card)}</strong> <span className="text-muted-foreground">· {card.meaningEn}</span></p>
-            {outcome === "similar" && verdict?.similarExpression && <p className="mt-1 text-sm text-muted-foreground">You said “{verdict.similarExpression}”, which means nearly the same.</p>}
+            {outcome === "idea" && verdict?.meaningWords && <p className="mt-1 text-sm text-muted-foreground">You said “{verdict.meaningWords}”. That gets the idea across. Next time, try using “{target(card)}”.</p>}
+            {outcome === "misused" && verdict?.usedWords && <p className="mt-1 text-sm text-muted-foreground">You said “{verdict.usedWords}”, but “{target(card)}” doesn't quite fit there.</p>}
 
             <h2 className="mt-5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">What you said</h2>
             <ul className="mt-1 space-y-1">

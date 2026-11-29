@@ -12,16 +12,35 @@ export function transcript(lines: readonly Line[], partnerName: string): string 
   return lines.map((l) => `${l.who === "partner" ? partnerName : "Learner"}: ${l.text}`).join("\n");
 }
 
-export type Outcome = "used" | "similar" | "missed";
+export type Outcome = "used" | "idea" | "misused" | "missed";
 
-// The words were used only if the learner's own lines contain them (checked here, never taken from the model).
-export function outcomeOf(lines: readonly Line[], target: string, kind: string, similarExpression: string | null): Outcome {
-  const said = learnerLines(lines);
-  if (said.some((t) => usesTerm(t, target, kind))) return "used";
-  return similarExpression ? "similar" : "missed";
+// What the judge said about the learner's lines. Both quotes are only kept when the learner really said them.
+export interface Judgement {
+  expressionUse: "correct" | "incorrect" | "not_used";
+  usedWords: string | null;      // the learner's own words around the expression
+  meaningConveyed: "yes" | "no"; // whether the learner got the goal of the scene across without the expression
+  meaningWords: string | null;   // the learner's own words that did it
 }
 
-export const ratingOf = (o: Outcome): "good" | "again" => (o === "missed" ? "again" : "good");
+export const norm = (s: string): string => s.toLowerCase().replace(/[^\p{L}\p{N}\s']/gu, " ").replace(/\s+/g, " ").trim();
+
+// Did the learner really say these words? (Compared without capitals or punctuation.)
+export function saidIn(lines: readonly Line[], words: string | null | undefined): boolean {
+  const w = norm(words ?? "");
+  return w.length > 2 && norm(learnerLines(lines).join(" . ")).includes(w);
+}
+
+// Whether the words were used is found here, in the learner's own lines. The model can only say whether the use
+// was right (and must quote the learner for it), or whether the idea got across (again with a quote).
+// It can never turn "not said" into "used". Without a verdict, finding the words counts as using them.
+export function outcomeOf(lines: readonly Line[], target: string, kind: string, verdict: Judgement | null): Outcome {
+  const found = learnerLines(lines).some((t) => usesTerm(t, target, kind));
+  if (found) return verdict?.expressionUse === "incorrect" && saidIn(lines, verdict.usedWords) ? "misused" : "used";
+  return verdict?.meaningConveyed === "yes" && saidIn(lines, verdict.meaningWords) ? "idea" : "missed";
+}
+
+// Only a correct use counts as good: getting the idea across, a wrong use, or nothing all count as "again".
+export const ratingOf = (o: Outcome): "good" | "again" => (o === "used" ? "good" : "again");
 
 // A line split into pieces so the words the learner used can be shown in bold.
 export function marked(text: string, target: string): { text: string; on: boolean }[] {
@@ -39,7 +58,8 @@ export function marked(text: string, target: string): { text: string; on: boolea
 // The partner lines spoken when the learner says nothing.
 export const NUDGES = ["Sorry, I didn't catch that.", "Are you still there?"];
 
-export const headline = (o: Outcome): string => (o === "used" ? "You used it" : o === "similar" ? "You said it another way" : "Not this time");
+export const headline = (o: Outcome): string =>
+  o === "used" ? "You used it" : o === "idea" ? "Right idea, different words" : o === "misused" ? "Used, but it didn't fit here" : "Not this time";
 
 // ---------------------------------------------------------------- hints (they point at the expression without giving it away)
 export interface Hint { label: string; text: string }

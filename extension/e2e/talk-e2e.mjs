@@ -96,15 +96,16 @@ await page.addInitScript(() => {
 });
 
 // ---- the cloud, mocked
-const SCENE = { settingKey: "party", situation: "You are at a house party where you only know the host. A stranger is standing next to you.", partnerName: "Dana", partnerRole: "another guest", openingLine: "Hi! I don't think we've met. How do you know the host?" };
-const VERDICT = { understoodSituation: "yes", fit: "natural", feedback: "You answered naturally and used the expression well.", betterVersion: "I'll try to break the ice with a joke.", similarExpression: null };
-const calls = { scene: 0, reply: 0, judge: 0 };
+const SCENE = { settingKey: "party", situation: "You are at a house party where you only know the host. A stranger is standing next to you.", goal: "Start a friendly conversation with the stranger next to you.", partnerName: "Dana", partnerRole: "another guest", openingLine: "Hi! I don't think we've met. How do you know the host?" };
+const GOOD = { expressionUse: "correct", usedWords: "I wanted to break the ice", meaningConveyed: "yes", meaningWords: "I wanted to break the ice, so I came over to say hello", feedback: "You answered naturally and used the expression well.", betterVersion: "I'll try to break the ice with a joke." };
+let VERDICT = GOOD;
+const calls = { scene: 0, reply: 0, judge: 0, sceneBody: "", judgeBody: "" };
 await page.route("https://firebasevertexai.googleapis.com/**", async (route) => {
   const url = route.request().url();
   const body = route.request().postData() || "";
   const json = (o) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ candidates: [{ content: { role: "model", parts: [{ text: JSON.stringify(o) }] }, finishReason: "STOP" }], usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 10, totalTokenCount: 20 } }) });
-  if (/speaking coach/.test(body)) { calls.judge++; return json(VERDICT); }
-  if (/realistic scenes/.test(body)) { calls.scene++; return json(SCENE); }
+  if (/speaking coach/.test(body)) { calls.judge++; calls.judgeBody = body; return json(VERDICT); }
+  if (/realistic scenes/.test(body)) { calls.scene++; calls.sceneBody = body; return json(SCENE); }
   if (url.includes("streamGenerateContent")) {
     calls.reply++;
     const last = /last thing you say/.test(body);
@@ -138,6 +139,7 @@ try {
   await setScript(["Hi, I'm a friend of the host.", "I wanted to break the ice, so I came over to say hello.", "Software. And you?"]);
   check("the scene is set up and shown, with a Start button", await until(async () => /house party/.test(await text()) && (await page.getByRole("button", { name: /Start talking/ }).count()) === 1, 15000), await text());
   check("the scene was asked for once, and its situation is not the card's own sentence", calls.scene === 1 && !/Let's break the ice before the meeting/.test(await text()));
+  check("the request asks for a goal and the card's type, and the learner is not shown the goal", /goal: one sentence/.test(calls.sceneBody) && /type: idiom/.test(calls.sceneBody) && !/Start a friendly conversation/.test(await text()));
   await shot("02-scene");
 
   // ---- hints: one quiet button, each press a little more, never the answer
@@ -159,6 +161,7 @@ try {
   check("the partner answered each time, in sentences, and closed the conversation", calls.reply === 3 && spoken.includes("Oh, nice.") && spoken.includes("What do you do for work?") && spoken.includes("See you around!"), JSON.stringify(spoken));
   check("the learner's own words are shown, with the expression marked", (await page.locator("mark").filter({ hasText: /break the ice/i }).count()) === 1);
   check("the coach's note and a better version are shown", /used the expression well/.test(await text()) && /You could say/.test(await text()));
+  check("the verdict request carried the goal and the expression's type", /What the learner needed to get across: Start a friendly conversation/.test(calls.judgeBody) && /type: idiom/.test(calls.judgeBody) && /figurative meaning, not a literal one/.test(calls.judgeBody));
   await shot("04-result");
 
   const ev = await until(async () => { const e = (await events()).filter((x) => x.mode === "conversation"); return e.length === 1 ? e : false; }, 8000);
@@ -166,7 +169,8 @@ try {
   const f = (await rest("GET", `${DOCS}/users/${uid}/learningCards/seed0`, idToken)).json.fields.review.mapValue.fields;
   check("it counts as practice but does not move the card's review date", f.attemptCount.integerValue === "1" && !f.nextReviewAt && f.reviewStage.integerValue === "0", JSON.stringify(f));
 
-  // ---- a conversation where the expression is not used
+  // ---- a conversation where the expression is not used (even a verdict that claims it was cannot make it "used")
+  VERDICT = { ...GOOD, meaningConveyed: "no", meaningWords: null };
   await page.getByRole("button", { name: "Another scene" }).click();
   await setScript(["Hello.", "I work in an office.", "Thanks, bye."]);
   await page.getByRole("button", { name: /Start talking/ }).click();
@@ -184,6 +188,31 @@ try {
   await setScript(["denied"]);
   await page.getByRole("button", { name: /Start talking/ }).click();
   check("a blocked microphone is explained", await until(async () => /needs your microphone/.test(await text()), 8000), await text());
+
+  // ---- the idea got across in other words: not full credit, and not "good"
+  VERDICT = { expressionUse: "not_used", usedWords: null, meaningConveyed: "yes", meaningWords: "start talking with you", feedback: "A friendly way to begin.", betterVersion: "I'll try to break the ice with a joke." };
+  await page.goto(`${SITE}/practice/talk?card=seed0`);
+  await setScript(["Hello there.", "I just wanted to start talking with you.", "Nice to meet you."]);
+  await page.getByRole("button", { name: /Start talking/ }).click({ timeout: 15000 });
+  check("the same idea in other words is called out, with the learner's own words", await until(async () => /Right idea, different words/.test(await text()) && /You said “start talking with you”/.test(await text()) && /try using “break the ice”/.test(await text()), 20000), await text());
+  await shot("05-idea");
+  check("it is recorded as again, because the expression was not used", await until(async () => (await events()).filter((x) => x.mode === "conversation" && x.rating === "again").length === 2, 8000));
+
+  // ---- the words are there but used wrongly (a literal use of an idiom)
+  VERDICT = { expressionUse: "incorrect", usedWords: "the ice on the lake did not break", meaningConveyed: "no", meaningWords: null, feedback: "You used the words, but literally. This idiom is about starting a conversation.", betterVersion: "I'll try to break the ice with a joke." };
+  await page.goto(`${SITE}/practice/talk?card=seed0`);
+  await setScript(["Hello there.", "Well, the ice on the lake did not break.", "Okay, bye."]);
+  await page.getByRole("button", { name: /Start talking/ }).click({ timeout: 15000 });
+  check("a wrong use is told apart from a right one", await until(async () => /Used, but it didn't fit here/.test(await text()) && /doesn't quite fit there/.test(await text()), 20000), await text());
+  await shot("06-misused");
+  check("a wrong use is recorded as again", await until(async () => (await events()).filter((x) => x.mode === "conversation" && x.rating === "again").length === 3, 8000));
+
+  // ---- a rejection the model cannot back up with the learner's own words is not trusted
+  VERDICT = { expressionUse: "incorrect", usedWords: "words nobody said", meaningConveyed: "no", meaningWords: null, feedback: "Nice try.", betterVersion: "I'll try to break the ice with a joke." };
+  await page.goto(`${SITE}/practice/talk?card=seed0`);
+  await setScript(["Hello there.", "I wanted to break the ice.", "Okay, bye."]);
+  await page.getByRole("button", { name: /Start talking/ }).click({ timeout: 15000 });
+  check("a rejection without a real quote leaves the credit alone", await until(async () => /You used it/.test(await text()), 20000), await text());
 
   // ---- a browser without speech
   await page.evaluate(() => sessionStorage.setItem("nospeech", "1"));

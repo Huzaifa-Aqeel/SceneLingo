@@ -34,9 +34,9 @@
 
 ## 1. Product vision
 
-SceneLingo helps non-native English speakers learn vocabulary from the movies, shows, and videos they already watch. While watching, a learner clicks a subtitle that contains something interesting. The extension captures that line and the learner keeps watching without interruption. Later, in the SceneLingo dashboard, the learner works through a Capture Inbox at their own pace: they pick a word, a multi-word expression, or a whole sentence from each capture, and SceneLingo explains it in its original context. It identifies whether it is vocabulary, an idiom, slang, or an expression, provides English synonyms and examples, and lets the learner save it to a personal collection.
+SceneLingo helps non-native English speakers learn vocabulary from the movies, shows, and videos they already watch. While watching, a learner clicks a subtitle that contains something interesting. The extension captures that line and the learner keeps watching without interruption. Later, in the SceneLingo dashboard, the learner works through a Capture Inbox at their own pace: they pick a word, a multi-word expression, or a whole sentence from each capture, and SceneLingo explains it. It identifies whether it is vocabulary, an idiom, slang, or an expression, provides English synonyms and examples, and lets the learner save it to a personal collection.
 
-In the learner's own language, chosen in their profile, SceneLingo also provides a translation and explanation. It runs on the learner's device when the on-device model supports that language, and in the cloud otherwise. The saved collection supports practice with flashcards, reverse flashcards, a quiz with three question formats, and review of previously incorrect answers, with simple spaced review built in.
+In the learner's own language, chosen in their profile, SceneLingo also provides a translation and explanation. It runs on the learner's device when the on-device model supports that language, and in the cloud otherwise. The saved collection supports practice (spaced repetition) with flashcards, reverse flashcards, a quiz, and review of previously incorrect answers, talk it out using the AI entirely on device with Web Speech API's SpeechRecognition and when model is downloaded on that device.
 
 **Core promise:** Capture while you watch. Learn when you are ready.
 
@@ -1092,16 +1092,28 @@ A **Talk it out** mode lets the learner use a saved word or phrase in a spoken c
 
 **Flow:**
 - The app picks one card (the one asked for, otherwise a due one; never a whole sentence). The model is told only that card's expression, its type, and its meaning. It is not given the line the card was saved from or the video title.
-- The app offers the model its whole list of real-world settings (about thirty-five: a job interview, a hotel desk, a roommate chat, a doctor's appointment, and so on), in random order, minus the settings used lately: the last four used for any card and the last three used for this card. Slang is only offered casual settings. The model chooses, by name, the one where the expression would come up most naturally, and writes a short situation, a partner (name and role), and the partner's first line. Because the best-fitting setting drops out of the menu once it has been used, repeated conversations rotate through the next best fits instead of repeating. The situation and first line must not contain the expression.
+- The app offers the model its whole list of real-world settings (about thirty-five: a job interview, a hotel desk, a roommate chat, a doctor's appointment, and so on), in random order, minus the settings used lately: the last four used for any card and the last three used for this card. Slang is only offered casual settings. The model chooses, by name, the one where the expression would come up most naturally, and writes a short situation, a **goal** for that situation (one sentence saying what the learner needs to get across, never naming the expression, and never shown to the learner), a partner (name and role), and the partner's first line. Because the best-fitting setting drops out of the menu once it has been used, repeated conversations rotate through the next best fits instead of repeating. The situation, the goal and the first line must not contain the expression.
 - The learner reads the situation and presses **Start talking** (a click is needed for the browser to allow speech). The partner speaks first.
 - The conversation is hands-free: the partner speaks, the microphone opens by itself, the learner answers and pauses, the partner replies, for up to three learner turns. The partner's answers are short (one or two sentences), stay in role, never correct the learner, and are spoken sentence by sentence while they are still being written. The last reply closes the conversation. If the learner stays quiet the partner nudges once, and a second silence ends the conversation. **End** finishes it early.
 - Speech recognition runs on the device when the English language pack is installed, and is biased toward the expression being practised; otherwise the browser's default is used. Speech output uses the browser's voices (a local voice is preferred). No audio and no transcript is stored.
 
 **Hints:** The scene card never names the expression. One quiet **Need a hint?** button is available before and during the conversation. Each press reveals one more hint, from the gentlest to the strongest, and they stay on screen: (1) **Idea**, the card's meaning with any words of the expression masked; (2) **Sentence**, an example sentence (or the saved subtitle) that uses the expression, with the expression replaced by a gap; (3) **Clue**, the number of words (or letters, for a single word) and the first letter. No hint ever shows the expression itself, in any word form. Using hints does not change the result.
 
-**Result:** whether the learner used the expression is decided in code from the learner's own lines (normal word forms count). A similar expression counts only if the model names words the learner really said. The result says **You used it**, **You said it another way**, or **Not this time**, shows the learner's lines with the expression marked, a short coach note on fit and understanding, and one better sentence. Buttons: Another scene, Back to Practice.
+**Result:** the verdict separates two questions, and the model is never allowed to answer the first one alone.
 
-**Recording:** one review event with mode `conversation`, rated good (used or similar) or again (missed). It updates the card's statistics like other practice, but it does not move the card's review date. A conversation in which nothing was heard is not recorded.
+1. *Were the expression's words said?* This is decided in code from the learner's own lines. Other tenses, plurals and irregular forms count (told, telling and tells all match "Something tells me"). The model can never turn "not said" into "used".
+2. *Was it used rightly, or was the idea got across?* The model is given the expression, its type, its meaning, the situation, the goal and the transcript, plus one line about what a good use looks like for that type: a word is checked for the right word and form, an idiom for its figurative rather than literal meaning, an expression for doing its job, and slang for meaning and tone. It must quote the learner's own words for anything it claims, and a quote the learner did not say is discarded.
+
+| Result | When | Recorded as |
+|---|---|---|
+| **You used it** | The words were said, and the verdict does not reject them with a real quote | good |
+| **Used, but it didn't fit here** | The words were said, and the model says the use is wrong and quotes the learner's words | again |
+| **Right idea, different words** | The words were not said, but the model says the goal was got across and quotes the learner's words | again |
+| **Not this time** | Neither | again |
+
+If the verdict cannot be obtained, saying the words counts as using them. The result shows the learner's lines with the expression marked, the quote behind the result where there is one, a short coach note, and one better sentence. Buttons: Another scene, Back to Practice.
+
+**Recording:** one review event with mode `conversation`, rated good only when the expression was used correctly, and again otherwise. It updates the card's statistics like other practice, but it does not move the card's review date. A conversation in which nothing was heard is not recorded.
 
 **Hybrid inference:** the scene, the replies and the verdict each use the on-device model when it is installed and the cloud otherwise, with the same retry rules as cards.
 
