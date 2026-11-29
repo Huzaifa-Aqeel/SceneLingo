@@ -65,25 +65,26 @@ await page.addInitScript(() => {
   const put = (name, value) => Object.defineProperty(window, name, { value, configurable: true, writable: true });
   if (get("nospeech", "0") === "1") { put("SpeechRecognition", undefined); put("webkitSpeechRecognition", undefined); put("speechSynthesis", undefined); return; }
   class Rec {
-    lang = ""; continuous = true; interimResults = false; maxAlternatives = 0; processLocally = false;
-    onresult = null; onerror = null; onend = null;
+    lang = ""; continuous = false; interimResults = false; maxAlternatives = 0; processLocally = false;
+    onresult = null; onerror = null; onend = null; live = false;
     static available = async () => "unavailable";
     start() {
+      this.live = true;
       setTimeout(() => {
+        if (!this.live) return;
         const script = JSON.parse(get("script", "[]")); const at = Number(get("scriptAt", "0"));
         set("scriptAt", String(at + 1));
         const next = script[at] ?? "silence";
-        if (next === "silence") { this.onerror?.({ error: "no-speech" }); this.onend?.(); return; }
+        if (next === "silence") return; // nothing is said: it simply keeps listening until it is stopped
         if (next === "denied") { this.onerror?.({ error: "not-allowed" }); this.onend?.(); return; }
         const part = Object.assign([{ transcript: next }], { isFinal: false });
         this.onresult?.({ resultIndex: 0, results: [part] });
         const fin = Object.assign([{ transcript: next }], { isFinal: true });
-        this.onresult?.({ resultIndex: 0, results: [fin] });
-        this.onend?.();
+        this.onresult?.({ resultIndex: 0, results: [fin] }); // and still it does not end: a pause is not the end of a turn
       }, 60);
     }
-    stop() { this.onend?.(); }
-    abort() { this.onend?.(); }
+    stop() { this.live = false; setTimeout(() => this.onend?.(), 10); }
+    abort() { this.live = false; this.onend?.(); }
   }
   // The real ones are read-only properties of window, so they are replaced explicitly.
   put("SpeechRecognition", Rec);
@@ -117,6 +118,16 @@ await page.route("https://firebasevertexai.googleapis.com/**", async (route) => 
   return route.fulfill({ status: 500, body: "unexpected" });
 });
 
+// The learner taps the knob while it listens, once per turn.
+const tapDone = async (turns = 1) => {
+  for (let i = 0; i < turns; i++) {
+    const knob = page.getByRole("button", { name: "Done speaking" });
+    await knob.waitFor({ state: "visible", timeout: 15000 });
+    await sleep(450); // the stand-in delivers the words after 60 ms
+    await knob.click();
+    await sleep(300); // a quiet turn brings the knob straight back, so waiting for it to go away would be a race
+  }
+};
 const text = async (sel = "main") => (await page.locator(sel).first().innerText().catch(() => ""));
 const shot = (n) => page.screenshot({ path: `${SHOTS}/${n}.png` });
 const ss = (k) => page.evaluate((key) => sessionStorage.getItem(key), k);
@@ -135,12 +146,12 @@ try {
   check("Practice offers Talk it out", await until(async () => (await page.getByRole("link", { name: /Talk it out/ }).count()) === 1, 8000), await text());
   await shot("01-practice");
 
-  // ---- a full conversation: three turns, the second uses the expression
+  // ---- a full conversation: one answer, and it uses the expression
   await page.goto(`${SITE}/practice/talk?card=seed0`);
-  await setScript(["Hi, I'm a friend of the host.", "I wanted to break the ice, so I came over to say hello.", "Software. And you?"]);
+  await setScript(["I wanted to break the ice, so I came over to say hello."]);
   check("the scene is set up and shown, with a Start button", await until(async () => /house party/.test(await text()) && (await page.getByRole("button", { name: /Start talking/ }).count()) === 1, 15000), await text());
   check("the scene was asked for once, and its situation is not the card's own sentence", calls.scene === 1 && !/Let's break the ice before the meeting/.test(await text()));
-  check("the request asks for a goal and the card's type, and the learner is not shown the goal", /goal: one sentence/.test(calls.sceneBody) && /work out the moment/.test(calls.sceneBody) && /\(casual\): a house party/.test(calls.sceneBody) && /type: idiom/.test(calls.sceneBody) && !/Start a friendly conversation/.test(await text()));
+  check("the request asks for a goal and the card's type, and the learner is not shown the goal", /goal: one sentence/.test(calls.sceneBody) && /work out the moment/.test(calls.sceneBody) && /\"propertyOrdering\":\[\"moment\",\"settingKey\"/.test(calls.sceneBody.replace(/\s/g, "")) && /\(casual\): a house party/.test(calls.sceneBody) && /type: idiom/.test(calls.sceneBody) && !/Start a friendly conversation/.test(await text()));
   await shot("02-scene");
 
   // ---- hints: one quiet button, each press a little more, never the answer
@@ -156,10 +167,14 @@ try {
   check("the partner speaks first", await until(async () => JSON.parse((await ss("spoken")) || "[]").includes(SCENE.openingLine), 5000), await ss("spoken"));
   check("the screen shows a clear state while it runs", await until(async () => /Listening|Thinking|is speaking/.test(await text()), 5000), await text());
   check("the hints stay visible during the conversation", /Clue\s*3 words/i.test(await text()));
+  check("the knob says what a tap does", /Listening… tap when you're done/.test(await text()) && (await page.getByRole("button", { name: "Done speaking" }).count()) === 1, await text());
+  await sleep(2500);
+  check("a pause does not end the turn: it waits for the tap, and the words show meanwhile", /Listening/.test(await text()) && calls.reply === 0 && /I wanted to break the ice/.test(await text()), `${calls.reply} replies | ${await text()}`);
   await shot("03-live");
-  check("the conversation ends by itself after three turns and shows the result", await until(async () => /You used it/.test(await text()), 20000), await text());
+  await tapDone(1);
+  check("after one answer and a tap the conversation ends and shows the result", await until(async () => /You used it/.test(await text()), 20000), await text());
   const spoken = JSON.parse((await ss("spoken")) || "[]");
-  check("the partner answered each time, in sentences, and closed the conversation", calls.reply === 3 && spoken.includes("Oh, nice.") && spoken.includes("What do you do for work?") && spoken.includes("See you around!"), JSON.stringify(spoken));
+  check("the partner closed the conversation after the one answer, in sentences", calls.reply === 1 && spoken.includes("It was great talking to you.") && spoken.includes("See you around!") && !spoken.includes("What do you do for work?"), JSON.stringify(spoken));
   check("the learner's own words are shown, with the expression marked", (await page.locator("mark").filter({ hasText: /break the ice/i }).count()) === 1);
   check("the coach's note and a better version are shown", /used the expression well/.test(await text()) && /You could say/.test(await text()));
   check("the verdict request carried the goal and the expression's type", /What the learner needed to get across: Start a friendly conversation/.test(calls.judgeBody) && /type: idiom/.test(calls.judgeBody) && /figurative meaning, not a literal one/.test(calls.judgeBody));
@@ -173,8 +188,9 @@ try {
   // ---- a conversation where the expression is not used (even a verdict that claims it was cannot make it "used")
   VERDICT = { ...GOOD, meaningConveyed: "no", meaningWords: null };
   await page.getByRole("button", { name: "Another scene" }).click();
-  await setScript(["Hello.", "I work in an office.", "Thanks, bye."]);
+  await setScript(["I work in an office."]);
   await page.getByRole("button", { name: /Start talking/ }).click();
+  await tapDone(1);
   check("when the expression is never used, the result says so, and it is a miss", await until(async () => /Not this time/.test(await text()), 20000), await text());
   check("a missed conversation is recorded as again", await until(async () => (await events()).filter((x) => x.mode === "conversation" && x.rating === "again").length === 1, 8000));
 
@@ -182,6 +198,7 @@ try {
   await page.goto(`${SITE}/practice/talk?card=seed1`);
   await setScript(["silence", "silence"]);
   await page.getByRole("button", { name: /Start talking/ }).click({ timeout: 15000 });
+  await tapDone(2); // two taps with nothing said
   check("if the learner stays quiet, the partner nudges once, and nothing is recorded", await until(async () => /We didn't hear anything/.test(await text()) && JSON.parse((await ss("spoken")) || "[]").includes("Sorry, I didn't catch that."), 15000), await text());
   check("a conversation with no speech writes nothing", (await events()).filter((x) => x.mode === "conversation").length === 2);
 
@@ -193,8 +210,9 @@ try {
   // ---- the idea got across in other words: not full credit, and not "good"
   VERDICT = { expressionUse: "not_used", usedWords: null, meaningConveyed: "yes", meaningWords: "start talking with you", feedback: "A friendly way to begin.", betterVersion: "I'll try to break the ice with a joke." };
   await page.goto(`${SITE}/practice/talk?card=seed0`);
-  await setScript(["Hello there.", "I just wanted to start talking with you.", "Nice to meet you."]);
+  await setScript(["I just wanted to start talking with you."]);
   await page.getByRole("button", { name: /Start talking/ }).click({ timeout: 15000 });
+  await tapDone(1);
   check("the same idea in other words is called out, with the learner's own words", await until(async () => /Right idea, different words/.test(await text()) && /You said “start talking with you”/.test(await text()) && /try using “break the ice”/.test(await text()), 20000), await text());
   await shot("05-idea");
   check("it is recorded as again, because the expression was not used", await until(async () => (await events()).filter((x) => x.mode === "conversation" && x.rating === "again").length === 2, 8000));
@@ -202,8 +220,9 @@ try {
   // ---- the words are there but used wrongly (a literal use of an idiom)
   VERDICT = { expressionUse: "incorrect", usedWords: "the ice on the lake did not break", meaningConveyed: "no", meaningWords: null, feedback: "You used the words, but literally. This idiom is about starting a conversation.", betterVersion: "I'll try to break the ice with a joke." };
   await page.goto(`${SITE}/practice/talk?card=seed0`);
-  await setScript(["Hello there.", "Well, the ice on the lake did not break.", "Okay, bye."]);
+  await setScript(["Well, the ice on the lake did not break."]);
   await page.getByRole("button", { name: /Start talking/ }).click({ timeout: 15000 });
+  await tapDone(1);
   check("a wrong use is told apart from a right one", await until(async () => /Used, but it didn't fit here/.test(await text()) && /doesn't quite fit there/.test(await text()), 20000), await text());
   await shot("06-misused");
   check("a wrong use is recorded as again", await until(async () => (await events()).filter((x) => x.mode === "conversation" && x.rating === "again").length === 3, 8000));
@@ -211,31 +230,10 @@ try {
   // ---- a rejection the model cannot back up with the learner's own words is not trusted
   VERDICT = { expressionUse: "incorrect", usedWords: "words nobody said", meaningConveyed: "no", meaningWords: null, feedback: "Nice try.", betterVersion: "I'll try to break the ice with a joke." };
   await page.goto(`${SITE}/practice/talk?card=seed0`);
-  await setScript(["Hello there.", "I wanted to break the ice.", "Okay, bye."]);
+  await setScript(["I wanted to break the ice."]);
   await page.getByRole("button", { name: /Start talking/ }).click({ timeout: 15000 });
+  await tapDone(1);
   check("a rejection without a real quote leaves the credit alone", await until(async () => /You used it/.test(await text()), 20000), await text());
-
-  // ---- End pressed while the app is listening: the conversation is judged and recorded once
-  await sleep(2500); // let the previous conversation's event land
-  const eventsBefore = (await events()).filter((x) => x.mode === "conversation").length;
-  const judgedBefore = calls.judge;
-  VERDICT = GOOD;
-  await page.goto(`${SITE}/practice/talk?card=seed0`);
-  await page.evaluate(() => { // a recogniser that keeps listening until it is stopped
-    const Orig = window.SpeechRecognition;
-    class Hang extends Orig {
-      start() { const script = JSON.parse(sessionStorage.getItem("script") || "[]"); const at = Number(sessionStorage.getItem("scriptAt") || "0"); if (script[at] === "hang") { sessionStorage.setItem("scriptAt", String(at + 1)); return; } super.start(); }
-      stop() { this.onend?.(); } abort() { this.onend?.(); }
-    }
-    window.SpeechRecognition = Hang; window.webkitSpeechRecognition = Hang;
-  });
-  await setScript(["I wanted to break the ice, so I came over.", "hang"]);
-  await page.getByRole("button", { name: /Start talking/ }).click({ timeout: 15000 });
-  check("while it is listening, End is offered", await until(async () => /Listening/.test(await text()) && (await page.getByRole("button", { name: "End", exact: true }).count()) === 1, 15000), await text());
-  await page.getByRole("button", { name: "End", exact: true }).click();
-  check("End shows the result", await until(async () => /You used it/.test(await text()), 15000), await text());
-  await sleep(2500);
-  check("it was judged once and recorded once", calls.judge === judgedBefore + 1 && (await events()).filter((x) => x.mode === "conversation").length === eventsBefore + 1, `${calls.judge - judgedBefore} judge calls, ${(await events()).filter((x) => x.mode === "conversation").length - eventsBefore} events`);
 
   // ---- Talk it out from a card's own page: a conversation about that card, not a sampled one
   await page.goto(`${SITE}/collection/seed1`);

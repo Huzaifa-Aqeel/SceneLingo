@@ -32,11 +32,13 @@ const onDevice = (schema?: unknown) => ({
   ...(schema ? { promptOptions: { responseConstraint: schema } } : {}),
 });
 
-export function structuredConfig(schema: ReturnType<typeof Schema.object>, cloudModel = getCloudModel()) {
+// `schema` constrains the on-device model. `cloudSchema` is what the cloud model gets: the same shape, and it may carry
+// hints only Gemini understands (such as propertyOrdering), which the on-device model is not sent.
+export function structuredConfig(schema: ReturnType<typeof Schema.object>, cloudSchema: ReturnType<typeof Schema.object> = schema, cloudModel = getCloudModel()) {
   return {
     mode: InferenceMode.PREFER_ON_DEVICE,
     onDeviceParams: onDevice(schema),
-    inCloudParams: { model: cloudModel, generationConfig: { responseMimeType: "application/json", responseSchema: schema } },
+    inCloudParams: { model: cloudModel, generationConfig: { responseMimeType: "application/json", responseSchema: cloudSchema } },
   };
 }
 
@@ -54,9 +56,14 @@ const cloudOnly = (app: FirebaseApp, inCloudParams: { model: string }) =>
 const target = (c: TalkCard) => c.selectedText.replace(/^[\p{P}\s]+|[\p{P}\s]+$/gu, "");
 
 // ---------------------------------------------------------------- the scene
-export const sceneSchema = (menu: readonly Seed[]) =>
+// The order the model writes the scene in: the moment first, so the choice of setting follows from it.
+export const SCENE_ORDER = ["moment", "settingKey", "situation", "goal", "partnerName", "partnerRole", "openingLine"] as const;
+
+// `forCloud` adds propertyOrdering, a hint that only Gemini understands. The on-device model gets the plain schema
+// (its properties are listed in the same order, which it usually follows).
+export const sceneSchema = (menu: readonly Seed[], opts: { forCloud?: boolean } = {}) =>
   Schema.object({
-    properties: { // the order is the order the model writes them in: the moment first, so the choice follows from it
+    properties: {
       moment: Schema.string(),
       settingKey: Schema.enumString({ enum: menu.map((s) => s.key) }),
       situation: Schema.string(),
@@ -65,6 +72,7 @@ export const sceneSchema = (menu: readonly Seed[]) =>
       partnerRole: Schema.string(),
       openingLine: Schema.string(),
     },
+    ...(opts.forCloud ? { propertyOrdering: [...SCENE_ORDER] } : {}),
   });
 
 const sceneOutput = z.object({
@@ -129,7 +137,7 @@ export function validateScene(raw: unknown, card: TalkCard, menu: readonly Seed[
 }
 
 export async function makeScene({ app, card, menu }: { app: FirebaseApp; card: TalkCard; menu: readonly Seed[] }): Promise<Scene> {
-  const config = structuredConfig(sceneSchema(menu));
+  const config = structuredConfig(sceneSchema(menu), sceneSchema(menu, { forCloud: true }));
   const prompt = buildScenePrompt(card, menu);
   const { value } = await askHybrid({
     hybrid: getGenerativeModel(getAi(app), config),

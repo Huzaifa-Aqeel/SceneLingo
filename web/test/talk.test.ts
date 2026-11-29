@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AIError, AIErrorCode } from "firebase/ai";
 import { streamHybrid, type StreamAskable } from "@/ai/hybrid";
-import { buildJudgePrompt, buildReplyPrompt, buildScenePrompt, sceneSchema, validateScene, validateVerdict, type Scene, type TalkCard } from "@/ai/conversation";
+import { buildJudgePrompt, buildReplyPrompt, buildScenePrompt, SCENE_ORDER, sceneSchema, structuredConfig, validateScene, validateVerdict, type Scene, type TalkCard } from "@/ai/conversation";
 import { menuFor, SEEDS } from "@/lib/scenarios";
-import { createSpeaker, listenOnce, pickVoice, speak, takeSentences } from "@/lib/speech";
+import { createSpeaker, listenOnce, pickVoice, QUIET_LIMIT_MS, speak, takeSentences } from "@/lib/speech";
 import { buildHints, headline, hideTerm, learnerLines, marked, outcomeOf, ratingOf, saidIn, type Judgement, type Line } from "@/lib/talk";
 import { termRanges, usesTerm } from "@/lib/usesTerm";
 
@@ -75,6 +75,18 @@ describe("the scene", () => {
     expect(p.indexOf("- moment:")).toBeLessThan(p.indexOf("- settingKey:")); // the moment is asked for first
     const order = Object.keys((sceneSchema(menu) as unknown as { toJSON(): { properties: object } }).toJSON().properties);
     expect(order.slice(0, 3)).toEqual(["moment", "settingKey", "situation"]);
+  });
+  it("tells only the cloud model the key order, and sends the on-device model the plain schema", () => {
+    const json = (x: unknown) => (x as { toJSON(): Record<string, unknown> }).toJSON();
+    const cfg = structuredConfig(sceneSchema(menu), sceneSchema(menu, { forCloud: true }));
+    const cloud = json(cfg.inCloudParams.generationConfig.responseSchema);
+    const device = json(cfg.onDeviceParams.promptOptions!.responseConstraint);
+    expect(cloud.propertyOrdering).toEqual([...SCENE_ORDER]);
+    expect(Object.keys(cloud.properties as object)).toEqual([...SCENE_ORDER]);
+    expect(device).not.toHaveProperty("propertyOrdering");
+    expect(Object.keys(device.properties as object)).toEqual([...SCENE_ORDER]); // the same keys, in the same order
+    expect(cloud.required).toEqual(device.required);
+    expect(cfg.inCloudParams.generationConfig.responseMimeType).toBe("application/json");
   });
   it("does not keep the moment (it only guides the choice) and does not require it", () => {
     expect(validateScene(raw({ moment: "voicing a hunch" }), card, menu)).not.toHaveProperty("moment");
@@ -266,48 +278,145 @@ describe("browser speech, with a stand-in", () => {
   });
 
   class Rec {
-    static last: Rec;
-    lang = ""; continuous = true; interimResults = false; maxAlternatives = 0; processLocally?: boolean; phrases?: unknown[];
+    static all: Rec[] = [];
+    static get last() { return Rec.all[Rec.all.length - 1]!; }
+    lang = ""; continuous = false; interimResults = false; maxAlternatives = 0; processLocally?: boolean; phrases?: unknown[];
     onresult: ((e: unknown) => void) | null = null; onerror: ((e: { error: string }) => void) | null = null; onend: (() => void) | null = null;
-    started = false;
-    constructor() { Rec.last = this; }
+    started = false; stopped = false; aborted = false;
+    constructor() { Rec.all.push(this); }
     start() { this.started = true; }
-    stop() { this.onend?.(); }
-    abort() { this.onend?.(); }
+    stop() { this.stopped = true; setTimeout(() => this.onend?.(), 5); } // the browser finishes up, then ends
+    abort() { this.aborted = true; }
     static available = async () => "available";
+    // test helpers: what the browser would deliver
+    say(parts: [string, boolean][]) { this.onresult?.({ resultIndex: 0, results: parts.map(([t, f]) => Object.assign([{ transcript: t }], { isFinal: f })) }); }
+    endByItself() { this.onend?.(); }
   }
-  const result = (text: string, isFinal: boolean) => ({ resultIndex: 0, results: [Object.assign([{ transcript: text }], { isFinal })] });
-  const tick = () => new Promise((r) => setTimeout(r, 5));
+  const tick = (ms = 5) => new Promise((r) => setTimeout(r, ms));
 
-  it("listens for one utterance, on the device when the pack is installed, favouring the target phrase", async () => {
+  it("listens in one continuous session, on the device when the pack is installed, favouring the target phrase", async () => {
+    Rec.all = [];
     vi.stubGlobal("SpeechRecognition", Rec);
     vi.stubGlobal("SpeechRecognitionPhrase", class { constructor(public phrase: string, public boost: number) {} });
-    const interim: string[] = [];
-    const l = listenOnce({ phrases: ["smooth things over"], onInterim: (t) => interim.push(t) });
+    const l = listenOnce({ phrases: ["smooth things over"] });
     await tick();
     expect(Rec.last.processLocally).toBe(true);
-    expect(Rec.last.continuous).toBe(false);
+    expect(Rec.last.continuous).toBe(true);
+    expect(Rec.last.interimResults).toBe(true);
     expect(Rec.last.phrases).toHaveLength(1);
-    Rec.last.onresult?.(result("I will smooth", false));
-    Rec.last.onresult?.(result("I will smooth things over", true));
-    expect(await l.done).toEqual({ kind: "speech", text: "I will smooth things over" });
+    l.cancel();
+  });
+  it("does not end on a pause: only finish() ends the turn, and the last words are kept", async () => {
+    Rec.all = [];
+    vi.stubGlobal("SpeechRecognition", Rec);
+    const interim: string[] = [];
+    const l = listenOnce({ onInterim: (t) => interim.push(t) });
+    let resolved = false; void l.done.then(() => { resolved = true; });
+    await tick();
+    Rec.last.say([["I will smooth", false]]);
+    Rec.last.say([["I will smooth things over", true]]);
+    await tick(30);
+    expect(resolved).toBe(false);          // a pause, however long, does not end the turn
+    Rec.last.say([["I will smooth things over", true], [" and then some", false]]);
+    l.finish();
+    expect(await l.done).toEqual({ kind: "speech", text: "I will smooth things over and then some" });
+    expect(Rec.last.stopped).toBe(true);   // stopped properly, so the browser can finish the last words
     expect(interim[0]).toBe("I will smooth");
   });
-  it("reports silence, a denied microphone, and other errors", async () => {
+  it("tapping done before saying anything is a silent turn", async () => {
+    Rec.all = [];
     vi.stubGlobal("SpeechRecognition", Rec);
-    for (const [error, kind] of [["no-speech", "silence"], ["not-allowed", "denied"], ["audio-capture", "error"]] as const) {
-      const l = listenOnce();
-      await tick();
-      Rec.last.onerror?.({ error });
-      expect((await l.done).kind).toBe(kind);
-    }
+    const l = listenOnce();
+    await tick();
+    l.finish();
+    expect(await l.done).toEqual({ kind: "silence" });
+  });
+  it("starts a new session when the browser stops one, and keeps the words already heard", async () => {
+    Rec.all = [];
+    vi.stubGlobal("SpeechRecognition", Rec);
+    const interim: string[] = [];
+    const l = listenOnce({ onInterim: (t) => interim.push(t) });
+    await tick();
+    const first = Rec.last;
+    first.say([["I was thinking", true], [" about the", false]]); // the last words were not final when the browser stopped
+    first.endByItself();
+    await tick(120);
+    expect(Rec.all).toHaveLength(2);       // a second session is already running
+    const second = Rec.last;
+    expect(second.started).toBe(true);
+    expect(second.continuous).toBe(true);
+    second.say([["party tomorrow", false]]);
+    expect(interim.at(-1)).toBe("I was thinking about the party tomorrow"); // the screen shows one unbroken line
+    second.say([["party tomorrow", true]]);
+    l.finish();
+    expect(await l.done).toEqual({ kind: "speech", text: "I was thinking about the party tomorrow" });
+  });
+  it("keeps going through quiet sessions and 'no speech' errors", async () => {
+    Rec.all = [];
+    vi.stubGlobal("SpeechRecognition", Rec);
+    const l = listenOnce();
+    let resolved = false; void l.done.then(() => { resolved = true; });
+    await tick();
+    Rec.last.onerror?.({ error: "no-speech" });
+    Rec.last.endByItself();
+    await tick(120);
+    expect(resolved).toBe(false);
+    expect(Rec.all).toHaveLength(2);
+    Rec.last.say([["finally", true]]);
+    l.finish();
+    expect(await l.done).toEqual({ kind: "speech", text: "finally" });
+  });
+  it("reports a denied microphone, and an unsupported browser", async () => {
+    Rec.all = [];
+    vi.stubGlobal("SpeechRecognition", Rec);
+    const l = listenOnce();
+    await tick();
+    Rec.last.onerror?.({ error: "not-allowed" });
+    expect((await l.done).kind).toBe("denied");
+    vi.stubGlobal("SpeechRecognition", undefined);
+    vi.stubGlobal("webkitSpeechRecognition", undefined);
+    expect((await listenOnce().done).kind).toBe("error");
+  });
+  it("gives up if the browser keeps ending sessions at once, keeping what was heard", async () => {
+    Rec.all = [];
+    vi.stubGlobal("SpeechRecognition", Rec);
+    const l = listenOnce();
+    await tick();
+    Rec.last.say([["some words", true]]);
+    for (let i = 0; i < 8 && Rec.all.length < 20; i++) { Rec.last.endByItself(); await tick(100); }
+    expect(await l.done).toEqual({ kind: "speech", text: "some words" });
+    expect(Rec.all.length).toBeLessThan(10);
   });
   it("can be cancelled", async () => {
+    Rec.all = [];
     vi.stubGlobal("SpeechRecognition", Rec);
     const l = listenOnce();
     await tick();
     l.cancel();
     expect((await l.done).kind).toBe("silence");
+    expect(Rec.last.aborted).toBe(true);
+  });
+  it("ends by itself only after 30 seconds without new words, and new words start the wait again", async () => {
+    vi.useFakeTimers();
+    try {
+      Rec.all = [];
+      vi.stubGlobal("SpeechRecognition", Rec);
+      expect(QUIET_LIMIT_MS).toBe(30_000);
+      const l = listenOnce();
+      let result: unknown = null; void l.done.then((r) => { result = r; });
+      await vi.advanceTimersByTimeAsync(1);
+      await vi.advanceTimersByTimeAsync(20_000);
+      Rec.last.say([["hello there", true]]);        // 20 s in: new words
+      await vi.advanceTimersByTimeAsync(29_000);
+      expect(result).toBeNull();                      // 29 s after the last words: still waiting
+      await vi.advanceTimersByTimeAsync(1_500);
+      expect(result).toEqual({ kind: "speech", text: "hello there" });
+
+      const l2 = listenOnce();
+      let result2: unknown = null; void l2.done.then((r) => { result2 = r; });
+      await vi.advanceTimersByTimeAsync(31_000);
+      expect(result2).toEqual({ kind: "silence" }); // nothing said at all
+    } finally { vi.useRealTimers(); }
   });
 });
 

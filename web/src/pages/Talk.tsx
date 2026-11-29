@@ -100,7 +100,7 @@ export default function Talk({ user }: { user: User }) {
   const hints = useMemo(() => (card ? buildHints(card) : []), [card]);
 
   const finish = useCallback(async (c: LearningCard, s: Scene) => {
-    if (judged.current) return; // pressing End also lets the running conversation wind down: only one of them judges
+    if (judged.current) return; // the verdict is asked for once, however the conversation ended
     silence();
     const all = linesRef.current;
     if (learnerLines(all).length === 0) { setError("We didn't hear anything. Check your microphone and try again."); setPhase("ready"); return; }
@@ -113,7 +113,7 @@ export default function Talk({ user }: { user: User }) {
     void recordReview(user.uid, c, ratingOf(o), "conversation", { schedule: false }).catch(() => {});
   }, [silence, user.uid]);
 
-  // The conversation: the partner speaks, the learner answers, the partner replies, up to MAX_TURNS times.
+  // The conversation: the partner speaks, the learner answers (and taps when done), the partner closes it: MAX_TURNS answer.
   async function run() {
     if (!card || !scene || !talkCard) return;
     stop.current = false; judged.current = false; setError("");
@@ -164,8 +164,6 @@ export default function Talk({ user }: { user: User }) {
     if (!stop.current || learnerLines(linesRef.current).length > 0) await finish(card, scene);
   }
 
-  const endNow = () => { silence(); void finish(card!, scene!); };
-
   if (!speechSupported()) {
     return <Empty title="Talking needs a different browser" action={<Button asChild variant="outline"><Link to={home}>{backLabel}</Link></Button>}>Use Chrome or Edge on a computer with a microphone.</Empty>;
   }
@@ -180,7 +178,7 @@ export default function Talk({ user }: { user: User }) {
       <div className="mb-4 flex items-center justify-between text-sm text-muted-foreground">
         <Link to={home} className="hover:text-foreground">Close</Link>
         <span>Talk it out</span>
-        {live ? <Button size="sm" variant="ghost" onClick={endNow}>End</Button> : <span className="w-10" />}
+        <span className="w-10" />
       </div>
 
       {phase === "preparing" && (
@@ -207,10 +205,17 @@ export default function Talk({ user }: { user: User }) {
             </div>
           ) : (
             <div className="mt-8 flex flex-col items-center gap-4">
-              <div className={cn("grid size-24 place-items-center rounded-full text-primary-foreground transition-colors", turn === "listening" ? "animate-pulse bg-success" : "bg-primary")} aria-hidden>
-                {turn === "partner" ? <Volume2 className="size-10" /> : turn === "thinking" ? <Loader2 className="size-10 animate-spin" /> : <Mic className="size-10" />}
-              </div>
-              <p role="status" className="font-medium">{turn === "listening" ? "Listening…" : turn === "thinking" ? "Thinking…" : `${scene.partnerName} is speaking…`}</p>
+              {turn === "listening" ? (
+                <button type="button" onClick={() => listener.current?.finish()} aria-label="Done speaking"
+                  className="grid size-24 animate-pulse place-items-center rounded-full bg-success text-primary-foreground transition-colors hover:bg-success/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+                  <Mic className="size-10" aria-hidden />
+                </button>
+              ) : (
+                <div className="grid size-24 place-items-center rounded-full bg-primary text-primary-foreground transition-colors" aria-hidden>
+                  {turn === "partner" ? <Volume2 className="size-10" /> : <Loader2 className="size-10 animate-spin" />}
+                </div>
+              )}
+              <p role="status" className="font-medium">{turn === "listening" ? "Listening… tap when you're done" : turn === "thinking" ? "Thinking…" : `${scene.partnerName} is speaking…`}</p>
               <p className="min-h-12 text-balance text-muted-foreground" aria-live="polite">{turn === "listening" ? interim : caption}</p>
               <TalkHint hints={hints} shown={hintsShown} onMore={() => setHintsShown((n) => n + 1)} />
             </div>

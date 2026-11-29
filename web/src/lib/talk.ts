@@ -3,7 +3,7 @@ import { termRanges, usesTerm } from "./usesTerm";
 
 export interface Line { who: "partner" | "learner"; text: string }
 
-export const MAX_TURNS = 3;      // how many times the learner speaks
+export const MAX_TURNS = 1;      // how many times the learner speaks: one answer to the opening line, then the partner closes
 export const MAX_SILENCES = 2;   // quiet turns in a row before the conversation ends
 
 export const learnerLines = (lines: readonly Line[]): string[] => lines.filter((l) => l.who === "learner").map((l) => l.text);

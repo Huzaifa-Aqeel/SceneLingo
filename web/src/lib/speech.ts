@@ -34,58 +34,127 @@ export type Heard =
   | { kind: "denied" }
   | { kind: "error"; message: string };
 
+export const QUIET_LIMIT_MS = 30_000;  // how long to wait for words before ending the turn by itself
+const RESTART_AFTER_MS = 60;           // a short breath before a stopped recogniser is started again
+const QUICK_END_MS = 400;              // a session that ends sooner than this after starting did not really run
+const MAX_QUICK_ENDS = 5;              // this many in a row and the browser is not going to cooperate
+const STOP_GRACE_MS = 1500;            // after asking the recogniser to stop, wait this long for its last words
+
 export interface ListenOptions {
   phrases?: string[];            // words to favour, for example the phrase being practised
-  maxMs?: number;                // give up if nothing final arrives
+  quietMs?: number;              // how long without any words before the turn ends by itself
   onInterim?: (text: string) => void;
 }
 
-// One utterance: listens until the learner pauses (the browser decides when), then resolves with what was said.
-export function listenOnce(opts: ListenOptions = {}): { done: Promise<Heard>; cancel: () => void } {
+export interface Listener {
+  done: Promise<Heard>;
+  finish: () => void;            // the learner says they are done: what was heard so far is the result
+  cancel: () => void;            // drop everything
+}
+
+const joinText = (...parts: string[]): string => parts.map((x) => x.trim()).filter(Boolean).join(" ").replace(/\s+/g, " ");
+
+// One turn. The recogniser listens until `finish()` is called (the learner taps "done"). A pause does not end it,
+// and when the browser stops a session by itself the next one starts straight away and the words already heard are
+// kept. Only if no new words arrive for `quietMs` does the turn end by itself, with whatever was heard.
+export function listenOnce(opts: ListenOptions = {}): Listener {
   const Ctor = recCtor();
+  const quietMs = opts.quietMs ?? QUIET_LIMIT_MS;
   let rec: RecognitionLike | null = null;
-  let finished = false;
+  let settled = false;
+  let stopping = false;          // finish() was called: the next end of a session is the end of the turn
+  let saved = "";                // the words of sessions that have ended
+  let current = "";              // the words of the session that is running (final and not yet final)
+  let quickEnds = 0;
+  let startedAt = 0;
+  let local = false;
+  let quietTimer: ReturnType<typeof setTimeout> | undefined;
+  let graceTimer: ReturnType<typeof setTimeout> | undefined;
+  let restartTimer: ReturnType<typeof setTimeout> | undefined;
   let settle: (h: Heard) => void = () => {};
   const done = new Promise<Heard>((resolve) => { settle = resolve; });
-  const finish = (h: Heard) => { if (finished) return; finished = true; clearTimeout(timer); settle(h); };
-  const timer = setTimeout(() => { try { rec?.stop(); } catch { /* already stopped */ } }, opts.maxMs ?? 15_000);
+  const heardSoFar = () => joinText(saved, current);
+  const clearTimers = () => { clearTimeout(quietTimer); clearTimeout(graceTimer); clearTimeout(restartTimer); };
 
-  (async () => {
-    if (!Ctor) return finish({ kind: "error", message: "unsupported" });
-    rec = new Ctor();
-    rec.lang = "en-US";
-    rec.continuous = false;
-    rec.interimResults = true;
-    rec.maxAlternatives = 1;
-    try {
-      // Use the installed on-device pack when there is one (private and offline); otherwise the browser's default.
-      if (Ctor.available && (await Ctor.available({ langs: ["en-US"], processLocally: true })) === "available") rec.processLocally = true;
-    } catch { /* default recogniser */ }
+  const end = (h?: Heard) => {
+    if (settled) return;
+    settled = true; clearTimers();
+    try { rec?.abort(); } catch { /* nothing to stop */ }
+    const text = heardSoFar();
+    settle(h ?? (text ? { kind: "speech", text } : { kind: "silence" }));
+  };
+  const armQuiet = () => { clearTimeout(quietTimer); quietTimer = setTimeout(() => finish(), quietMs); };
+  // Ask the running session to stop (so the browser can finish the words it is still working on), then end.
+  function finish() {
+    if (settled || stopping) return;
+    stopping = true; clearTimeout(quietTimer); clearTimeout(restartTimer);
+    if (!rec) return end();
+    try { rec.stop(); } catch { return end(); }
+    graceTimer = setTimeout(() => end(), STOP_GRACE_MS);
+  }
+
+  function begin() {
+    if (settled || stopping || !Ctor) return;
+    const r = new Ctor();
+    rec = r;
+    r.lang = "en-US";
+    r.continuous = true;
+    r.interimResults = true;
+    r.maxAlternatives = 1;
+    if (local) r.processLocally = true;
     const Phrase = env().SpeechRecognitionPhrase;
     if (Phrase && opts.phrases?.length) {
-      try { rec.phrases = opts.phrases.map((p) => new Phrase(p, 5)); } catch { /* biasing is optional */ }
+      try { r.phrases = opts.phrases.map((p) => new Phrase(p, 5)); } catch { /* biasing is optional */ }
     }
-    let text = "";
-    rec.onresult = (e) => {
-      let finalText = "", interim = "";
+    current = "";
+    r.onresult = (e) => {
+      if (rec !== r) return;
+      let finals = "", interim = "";
       for (let i = 0; i < e.results.length; i++) {
-        const r = e.results[i]!;
-        if (r.isFinal) finalText += r[0].transcript; else interim += r[0].transcript;
+        const x = e.results[i]!;
+        if (x.isFinal) finals += ` ${x[0].transcript}`; else interim += ` ${x[0].transcript}`;
       }
-      text = (finalText || interim).trim();
-      if (text) opts.onInterim?.(text);
-      if (finalText.trim()) finish({ kind: "speech", text: finalText.trim() });
+      const before = heardSoFar();
+      current = joinText(finals, interim);
+      const now = heardSoFar();
+      if (now) opts.onInterim?.(now);
+      if (now !== before && !stopping) armQuiet(); // new words: the quiet period starts again
     };
-    rec.onerror = (e) => {
-      if (e.error === "no-speech") finish({ kind: "silence" });
-      else if (e.error === "not-allowed" || e.error === "service-not-allowed") finish({ kind: "denied" });
-      else if (e.error !== "aborted") finish({ kind: "error", message: e.error });
+    r.onerror = (e) => {
+      if (rec !== r) return;
+      // Any other error (no speech heard, a network hiccup) ends the session; unless the learner is done, a new one starts.
+      if (e.error === "not-allowed" || e.error === "service-not-allowed") end({ kind: "denied" });
     };
-    rec.onend = () => finish(text ? { kind: "speech", text } : { kind: "silence" });
-    try { rec.start(); } catch (err) { finish({ kind: "error", message: String((err as Error)?.message ?? err) }); }
+    r.onend = () => {
+      if (rec !== r || settled) return;
+      saved = joinText(saved, current); current = ""; // keep what this session heard, including words not yet final
+      if (stopping) return end();
+      quickEnds = Date.now() - startedAt < QUICK_END_MS ? quickEnds + 1 : 0;
+      if (quickEnds >= MAX_QUICK_ENDS) return end(saved ? undefined : { kind: "error", message: "the microphone keeps stopping" });
+      restartTimer = setTimeout(begin, RESTART_AFTER_MS);
+    };
+    try { startedAt = Date.now(); r.start(); } catch (err) {
+      if (!saved && !current) return end({ kind: "error", message: String((err as Error)?.message ?? err) });
+      return end(); // it cannot be restarted: keep what was heard
+    }
+  }
+
+  (async () => {
+    if (!Ctor) return end({ kind: "error", message: "unsupported" });
+    try {
+      // Use the installed on-device pack when there is one (private and offline); otherwise the browser's default.
+      if (Ctor.available && (await Ctor.available({ langs: ["en-US"], processLocally: true })) === "available") local = true;
+    } catch { /* default recogniser */ }
+    if (settled) return; // cancelled while checking
+    armQuiet();
+    begin();
   })();
 
-  return { done, cancel: () => { finished = true; clearTimeout(timer); try { rec?.abort(); } catch { /* nothing to stop */ } settle({ kind: "silence" }); } };
+  return {
+    done,
+    finish,
+    cancel: () => { if (settled) return; settled = true; clearTimers(); try { rec?.abort(); } catch { /* nothing to stop */ } settle({ kind: "silence" }); },
+  };
 }
 
 // ---------------------------------------------------------------- speaking
