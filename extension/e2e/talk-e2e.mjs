@@ -33,9 +33,10 @@ const T = (d) => ({ timestampValue: d.toISOString() });
 const seeded = [
   ["break the ice", "Let's break the ice before the meeting.", "idiom", "To start a conversation in a social setting."],
   ["reluctant", "She was reluctant to say anything.", "vocabulary", "Not wanting to do something."],
+  ["She was reluctant to say anything about it today.", "She was reluctant to say anything about it today.", "expression", "A whole line, saved as a sentence.", "sentence"],
 ];
-for (const [i, [text, sentence, category, meaning]] of seeded.entries()) {
-  const fields = { selectedText: S(text), normalizedText: S(text), normalizedSourceSentence: S(sentence.toLowerCase()), selectionKind: S("phrase"), sourceSentence: S(sentence), category: S(category), meaningEn: S(meaning), contextualMeaningEn: S(meaning), synonyms: A([]), exampleSentences: A([`An example with ${text}.`]), createdAt: T(new Date(Date.now() - i * 1000)), review: { mapValue: { fields: { attemptCount: { integerValue: "0" }, correctCount: { integerValue: "0" }, incorrectCount: { integerValue: "0" }, reviewStage: { integerValue: "0" } } } } };
+for (const [i, [text, sentence, category, meaning, kind]] of seeded.entries()) {
+  const fields = { selectedText: S(text), normalizedText: S(text), normalizedSourceSentence: S(sentence.toLowerCase()), selectionKind: S(kind ?? "phrase"), sourceSentence: S(sentence), category: S(category), meaningEn: S(meaning), contextualMeaningEn: S(meaning), synonyms: A([]), exampleSentences: A([`An example with ${text}.`]), createdAt: T(new Date(Date.now() - i * 1000)), review: { mapValue: { fields: { attemptCount: { integerValue: "0" }, correctCount: { integerValue: "0" }, incorrectCount: { integerValue: "0" }, reviewStage: { integerValue: "0" } } } } };
   const r = await rest("POST", `${DOCS}/users/${uid}/learningCards?documentId=seed${i}`, idToken, { fields });
   if (r.status !== 200) { console.error("seed card failed", r.status, JSON.stringify(r.json).slice(0, 200)); process.exit(2); }
 }
@@ -214,10 +215,27 @@ try {
   await page.getByRole("button", { name: /Start talking/ }).click({ timeout: 15000 });
   check("a rejection without a real quote leaves the credit alone", await until(async () => /You used it/.test(await text()), 20000), await text());
 
+  // ---- Talk it out from a card's own page: a conversation about that card, not a sampled one
+  await page.goto(`${SITE}/collection/seed1`);
+  const talkLink = page.getByRole("link", { name: /Talk it out/ });
+  check("a card's page offers Talk it out, linked to that card", await until(async () => (await talkLink.count()) === 1 && /card=seed1/.test((await talkLink.getAttribute("href")) || ""), 10000), await text());
+  await shot("07-card-talk");
+  const before = calls.scene;
+  await talkLink.click();
+  check("it starts a conversation about that very card", await until(async () => calls.scene === before + 1 && /practising this expression: \\"reluctant\\"/.test(calls.sceneBody) && !/break the ice/.test(calls.sceneBody), 15000), calls.sceneBody.slice(0, 200));
+  check("the scene is shown and Close goes back to the card", await until(async () => (await page.getByRole("button", { name: /Start talking/ }).count()) === 1, 15000) && (await page.getByRole("link", { name: "Close" }).getAttribute("href")) === "/collection/seed1");
+  await page.getByRole("link", { name: "Close" }).click();
+  check("closing returns to the card's page", await until(async () => /\/collection\/seed1$/.test(page.url()) && /reluctant/.test(await text()), 8000), page.url());
+  await page.goto(`${SITE}/collection/seed2`);
+  check("a whole-sentence card has no Talk it out", await until(async () => /Not practised yet|Reviewed/.test(await text()), 10000) && (await page.getByText("Talk it out").count()) === 0, await text());
+
   // ---- a browser without speech
   await page.evaluate(() => sessionStorage.setItem("nospeech", "1"));
   await page.goto(`${SITE}/practice`);
   check("without speech support the tile says so and is not a link", await until(async () => /Needs Chrome or Edge with a microphone/.test(await text()) && (await page.getByRole("link", { name: /Talk it out/ }).count()) === 0, 8000), await text());
+  await page.goto(`${SITE}/collection/seed1`);
+  check("on a card's page without speech support, the button is greyed out, with the reason", await until(async () => /Talk it out needs Chrome or Edge with a microphone/.test(await text()) && (await page.getByRole("button", { name: /Talk it out/ }).isDisabled()), 8000), await text());
+  await shot("08-card-nospeech");
   await page.goto(`${SITE}/practice/talk`);
   check("opening the page directly says to use another browser", await until(async () => /Talking needs a different browser/.test(await text()), 8000), await text());
 

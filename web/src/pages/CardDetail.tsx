@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import type { User } from "firebase/auth";
-import { Languages, Loader2, Trash2 } from "lucide-react";
+import { Languages, Loader2, Mic, Trash2 } from "lucide-react";
 import { app } from "@/firebase";
 import { translateCard } from "@/ai/translate";
 import { routeFor } from "@/ai/support";
@@ -22,6 +22,8 @@ import { usePreferences } from "@/hooks/usePreferences";
 import { findLanguage, translationKey } from "@/languages";
 import { fmtTime } from "@/lib/format";
 import { CATEGORY_LABEL } from "@/lib/schemas";
+import { speechSupported } from "@/lib/speech";
+import { isSentenceCard } from "@/lib/text";
 
 export default function CardDetail({ user }: { user: User }) {
   const { cardId } = useParams();
@@ -37,6 +39,11 @@ export default function CardDetail({ user }: { user: User }) {
   if (!card) {
     return (<><PageHeader title="Card" back={{ to: "/collection", label: "My Collection" }} /><Alert><AlertDescription>This card isn't in your collection.</AlertDescription></Alert></>);
   }
+
+  // Talk it out about this very card. A whole sentence can't be used in a conversation, so no button there;
+  // where the browser has no speech, the button is shown greyed out with the reason.
+  const canTalk = !isSentenceCard(card);
+  const talks = speechSupported();
 
   const code = prefs?.nativeLanguage;
   const lang = code ? findLanguage(code) : null;
@@ -64,11 +71,21 @@ export default function CardDetail({ user }: { user: User }) {
       <Card className="rounded-2xl">
         <CardContent className="space-y-5">
           <div>
-            <h2 className="text-2xl font-bold">{card.selectedText}</h2>
-            <div className="mt-2 flex items-center gap-2">
-              <Badge variant="secondary" className="font-normal">{CATEGORY_LABEL[card.category]}</Badge>
-              <SourceBadge source={card.ai.englishInferenceSource} />
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h2 className="break-words text-2xl font-bold">{card.selectedText}</h2>
+                <div className="mt-2 flex items-center gap-2">
+                  <Badge variant="secondary" className="font-normal">{CATEGORY_LABEL[card.category]}</Badge>
+                  <SourceBadge source={card.ai.englishInferenceSource} />
+                </div>
+              </div>
+              {canTalk && (
+                <Button asChild={talks} variant="outline" size="sm" className="shrink-0" disabled={!talks}>
+                  {talks ? <Link to={`/practice/talk?card=${card.id}`}><Mic className="size-4" /> Talk it out</Link> : <><Mic className="size-4" /> Talk it out</>}
+                </Button>
+              )}
             </div>
+            {canTalk && !talks && <p className="mt-2 text-sm text-muted-foreground">Talk it out needs Chrome or Edge with a microphone.</p>}
           </div>
 
           <div className="rounded-xl bg-secondary/60 p-4">

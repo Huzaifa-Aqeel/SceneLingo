@@ -37,8 +37,12 @@ function chooseCard(cards: readonly LearningCard[], id: string | null, cat: Retu
 export default function Talk({ user }: { user: User }) {
   const [params] = useSearchParams();
   const cat = parseCategory(params.get("cat"));
-  const home = practiceUrl("/practice", { cat });
   const { cards } = useCards(user.uid);
+  // Opened from a card's own page: leaving goes back to that card. Otherwise back to Practice.
+  const askedFor = params.get("card");
+  const fromCard = askedFor && cards?.some((c) => c.id === askedFor && !isSentenceCard(c)) ? askedFor : null;
+  const home = fromCard ? `/collection/${fromCard}` : practiceUrl("/practice", { cat });
+  const backLabel = fromCard ? "Back to card" : "Back to Practice";
 
   const [card, setCard] = useState<LearningCard | null>(null);
   const [scene, setScene] = useState<Scene | null>(null);
@@ -160,11 +164,11 @@ export default function Talk({ user }: { user: User }) {
   const endNow = () => { silence(); void finish(card!, scene!); };
 
   if (!speechSupported()) {
-    return <Empty title="Talking needs a different browser" action={<Button asChild variant="outline"><Link to={home}>Back to Practice</Link></Button>}>Use Chrome or Edge on a computer with a microphone.</Empty>;
+    return <Empty title="Talking needs a different browser" action={<Button asChild variant="outline"><Link to={home}>{backLabel}</Link></Button>}>Use Chrome or Edge on a computer with a microphone.</Empty>;
   }
   if (!cards) return <Skeleton className="mx-auto h-96 max-w-xl rounded-3xl" />;
   if (!card && phase === "preparing") {
-    return <Empty title="Nothing to talk about yet" action={<Button asChild variant="outline"><Link to={home}>Back to Practice</Link></Button>}>Save a word or a phrase first.</Empty>;
+    return <Empty title="Nothing to talk about yet" action={<Button asChild variant="outline"><Link to={home}>{backLabel}</Link></Button>}>Save a word or a phrase first.</Empty>;
   }
 
   const live = phase === "live";
@@ -245,7 +249,7 @@ export default function Talk({ user }: { user: User }) {
           </div>
           <div className="flex flex-col gap-2">
             <Button size="lg" onClick={() => void prepare(card)}>Another scene</Button>
-            <Button size="lg" variant="outline" asChild><Link to={home}>Back to Practice</Link></Button>
+            <Button size="lg" variant="outline" asChild><Link to={home}>{backLabel}</Link></Button>
           </div>
         </div>
       )}
