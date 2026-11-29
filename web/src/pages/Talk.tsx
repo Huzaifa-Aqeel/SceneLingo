@@ -61,6 +61,7 @@ export default function Talk({ user }: { user: User }) {
   const speaker = useRef<ReturnType<typeof createSpeaker> | null>(null);
   const linesRef = useRef<Line[]>([]);
   const started = useRef(false);
+  const judged = useRef(false);   // the verdict is asked for once per conversation, however it ended
 
   const silence = useCallback(() => {
     stop.current = true;
@@ -73,7 +74,7 @@ export default function Talk({ user }: { user: User }) {
   // Set the scene for an expression.
   const prepare = useCallback(async (c: LearningCard) => {
     setPhase("preparing"); setError(""); setScene(null); setLines([]); linesRef.current = []; setCaption(""); setInterim(""); setVerdict(null); setOutcome(null); setHintsShown(0);
-    stop.current = false;
+    stop.current = false; judged.current = false;
     try {
       const s = await makeScene({ app, card: forModel(c), menu: menuFor(c.category, readRecent(), readForCard(c.id)) });
       rememberSeed(s.seedKey, c.id);
@@ -99,9 +100,11 @@ export default function Talk({ user }: { user: User }) {
   const hints = useMemo(() => (card ? buildHints(card) : []), [card]);
 
   const finish = useCallback(async (c: LearningCard, s: Scene) => {
+    if (judged.current) return; // pressing End also lets the running conversation wind down: only one of them judges
     silence();
     const all = linesRef.current;
     if (learnerLines(all).length === 0) { setError("We didn't hear anything. Check your microphone and try again."); setPhase("ready"); return; }
+    judged.current = true;
     setPhase("finishing");
     let v: Verdict | null = null;
     try { v = await judge({ app, scene: s, card: forModel(c), lines: all }); } catch { /* the result still shows, without the coach's note */ }
@@ -113,7 +116,7 @@ export default function Talk({ user }: { user: User }) {
   // The conversation: the partner speaks, the learner answers, the partner replies, up to MAX_TURNS times.
   async function run() {
     if (!card || !scene || !talkCard) return;
-    stop.current = false; setError("");
+    stop.current = false; judged.current = false; setError("");
     const add = (l: Line) => { linesRef.current = [...linesRef.current, l]; setLines(linesRef.current); };
     linesRef.current = []; setLines([]);
     setPhase("live");

@@ -215,6 +215,28 @@ try {
   await page.getByRole("button", { name: /Start talking/ }).click({ timeout: 15000 });
   check("a rejection without a real quote leaves the credit alone", await until(async () => /You used it/.test(await text()), 20000), await text());
 
+  // ---- End pressed while the app is listening: the conversation is judged and recorded once
+  await sleep(2500); // let the previous conversation's event land
+  const eventsBefore = (await events()).filter((x) => x.mode === "conversation").length;
+  const judgedBefore = calls.judge;
+  VERDICT = GOOD;
+  await page.goto(`${SITE}/practice/talk?card=seed0`);
+  await page.evaluate(() => { // a recogniser that keeps listening until it is stopped
+    const Orig = window.SpeechRecognition;
+    class Hang extends Orig {
+      start() { const script = JSON.parse(sessionStorage.getItem("script") || "[]"); const at = Number(sessionStorage.getItem("scriptAt") || "0"); if (script[at] === "hang") { sessionStorage.setItem("scriptAt", String(at + 1)); return; } super.start(); }
+      stop() { this.onend?.(); } abort() { this.onend?.(); }
+    }
+    window.SpeechRecognition = Hang; window.webkitSpeechRecognition = Hang;
+  });
+  await setScript(["I wanted to break the ice, so I came over.", "hang"]);
+  await page.getByRole("button", { name: /Start talking/ }).click({ timeout: 15000 });
+  check("while it is listening, End is offered", await until(async () => /Listening/.test(await text()) && (await page.getByRole("button", { name: "End", exact: true }).count()) === 1, 15000), await text());
+  await page.getByRole("button", { name: "End", exact: true }).click();
+  check("End shows the result", await until(async () => /You used it/.test(await text()), 15000), await text());
+  await sleep(2500);
+  check("it was judged once and recorded once", calls.judge === judgedBefore + 1 && (await events()).filter((x) => x.mode === "conversation").length === eventsBefore + 1, `${calls.judge - judgedBefore} judge calls, ${(await events()).filter((x) => x.mode === "conversation").length - eventsBefore} events`);
+
   // ---- Talk it out from a card's own page: a conversation about that card, not a sampled one
   await page.goto(`${SITE}/collection/seed1`);
   const talkLink = page.getByRole("link", { name: /Talk it out/ });
