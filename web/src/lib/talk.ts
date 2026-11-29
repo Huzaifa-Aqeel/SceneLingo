@@ -31,11 +31,12 @@ export function saidIn(lines: readonly Line[], words: string | null | undefined)
 }
 
 // Whether the words were used is found here, in the learner's own lines. The model can only say whether the use
-// was right (and must quote the learner for it), or whether the idea got across (again with a quote).
+// was right (and must quote the learner's words around the expression for it), or whether the idea got across
+// (again with a quote).
 // It can never turn "not said" into "used". Without a verdict, finding the words counts as using them.
 export function outcomeOf(lines: readonly Line[], target: string, kind: string, verdict: Judgement | null): Outcome {
   const found = learnerLines(lines).some((t) => usesTerm(t, target, kind));
-  if (found) return verdict?.expressionUse === "incorrect" && saidIn(lines, verdict.usedWords) ? "misused" : "used";
+  if (found) return verdict?.expressionUse === "incorrect" && saidIn(lines, verdict.usedWords) && usesTerm(verdict.usedWords!, target, kind) ? "misused" : "used";
   return verdict?.meaningConveyed === "yes" && saidIn(lines, verdict.meaningWords) ? "idea" : "missed";
 }
 

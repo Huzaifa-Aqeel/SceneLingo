@@ -164,7 +164,8 @@ describe("the outcome is decided by what was said", () => {
   });
   it("finds a used expression wrong only when the model says so and quotes the learner", () => {
     const line = said("Something tells me I went to the store yesterday");
-    expect(outcomeOf(line, "something tells me", "phrase", verdict({ expressionUse: "incorrect", usedWords: "I went to the store yesterday" }))).toBe("misused");
+    expect(outcomeOf(line, "something tells me", "phrase", verdict({ expressionUse: "incorrect", usedWords: "Something tells me I went to the store yesterday" }))).toBe("misused");
+    expect(outcomeOf(line, "something tells me", "phrase", verdict({ expressionUse: "incorrect", usedWords: "I went to the store yesterday" }))).toBe("used"); // the quote must contain the expression itself
     expect(outcomeOf(line, "something tells me", "phrase", verdict({ expressionUse: "incorrect" }))).toBe("used"); // a rejection without a quote is not trusted
     expect(outcomeOf(line, "something tells me", "phrase", verdict({ expressionUse: "incorrect", usedWords: "made up words" }))).toBe("used");
     expect(outcomeOf(line, "something tells me", "phrase", verdict({ expressionUse: "correct" }))).toBe("used");

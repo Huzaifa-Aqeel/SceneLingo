@@ -1107,7 +1107,7 @@ A **Talk it out** mode lets the learner use a saved word or phrase in a spoken c
 | Result | When | Recorded as |
 |---|---|---|
 | **You used it** | The words were said, and the verdict does not reject them with a real quote | good |
-| **Used, but it didn't fit here** | The words were said, and the model says the use is wrong and quotes the learner's words | again |
+| **Used, but it didn't fit here** | The words were said, and the model says the use is wrong and quotes the learner's own words around the expression | again |
 | **Right idea, different words** | The words were not said, but the model says the goal was got across and quotes the learner's words | again |
 | **Not this time** | Neither | again |
 
