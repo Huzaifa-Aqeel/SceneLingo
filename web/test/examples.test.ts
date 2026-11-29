@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { usesTerm } from "@/lib/usesTerm";
+import { termRanges, usesTerm } from "@/lib/usesTerm";
 import { buildExplainPrompt, validateEnglishCard } from "@/ai/englishCard";
 import { askHybrid, type Askable } from "@/ai/hybrid";
 
@@ -93,3 +93,36 @@ describe("asking again when the examples miss the word", () => {
     expect(cloud.generateContent).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("the expression is a unit: all its content words, close together", () => {
+  const wheel = "outside your wheelhouse";
+  it("finds it with other pronouns, inserted words and small words between", () => {
+    for (const s of ["That is outside of my wheelhouse.", "It's outside his wheelhouse.", "That is way outside of my wheelhouse.", "A bit outside of my own wheelhouse, I'm afraid.", "It is not something that is outside of my wheelhouse.", "That is far outside the wheelhouse of this team.", "Wheelhouse outside of mine, that is."]) expect(usesTerm(s, wheel, "phrase")).toBe(true);
+  });
+  it("does not find it when only one word appears, or the words are far apart", () => {
+    for (const s of ["I live outside the city.", "It is a wheelhouse.", "That is not in my wheelhouse.", "I live outside the city, near a wheelhouse.", "Outside, it was raining, and the old wheelhouse was empty."]) expect(usesTerm(s, wheel, "phrase")).toBe(false);
+  });
+  it("needs both words of a two-word expression, but forgives one missing word from three content words up", () => {
+    expect(usesTerm("No, I would rather keep my hat on, thanks.", "no cap", "phrase")).toBe(false);          // one of two
+    expect(usesTerm("No thanks, and please put the plastic lid back on the bottle with the cap.", "no cap", "phrase")).toBe(false); // both, but far apart
+    expect(usesTerm("It was the best pizza ever, no cap.", "no cap", "phrase")).toBe(true);
+    expect(usesTerm("I will smooth things out tomorrow.", "smooth things over", "phrase")).toBe(true);   // one of three missing (a mishearing)
+    expect(usesTerm("I will smooth the plan tomorrow.", "smooth things over", "phrase")).toBe(false);    // two of three missing
+  });
+  it("joins a word the recogniser split in two", () => {
+    expect(usesTerm("That is outside my wheel house.", wheel, "phrase")).toBe(true);
+    expect(usesTerm("That is outside my wheel-house.", wheel, "phrase")).toBe(true);
+    expect(termRanges("That is outside my wheel house.", wheel).map(([a, b]) => "That is outside my wheel house.".slice(a, b))).toEqual(["outside my wheel house"]);
+  });
+  it("matches other forms and irregular verbs of the words, and every use of it", () => {
+    expect(usesTerm("She got ahead of herself again.", "getting ahead of ourselves", "phrase")).toBe(true);
+    expect(usesTerm("He broke the ice with a joke.", "break the ice", "phrase")).toBe(true);
+    expect(usesTerm("The ice on the lake did not break at all.", "break the ice", "phrase")).toBe(false); // both words, but too far apart to be the expression
+    expect(termRanges("Break the ice, then break the ice again.", "break the ice")).toHaveLength(2);
+  });
+  it("marks only the expression, not stray words", () => {
+    const text = "I live outside the city and that is outside my wheelhouse.";
+    expect(termRanges(text, wheel).map(([a, b]) => text.slice(a, b))).toEqual(["outside my wheelhouse"]);
+  });
+});
+

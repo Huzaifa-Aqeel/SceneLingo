@@ -12,37 +12,21 @@ export function transcript(lines: readonly Line[], partnerName: string): string 
   return lines.map((l) => `${l.who === "partner" ? partnerName : "Learner"}: ${l.text}`).join("\n");
 }
 
-export type Outcome = "used" | "idea" | "misused" | "missed" | "unchecked";
+export type Outcome = "used" | "similar" | "missed" | "unchecked";
 
-// What the judge said about the learner's answer. The quotes are only kept when the learner really said them.
-export interface Judgement {
-  expressionUse: "correct" | "incorrect" | "not_used";
-  usedWords: string | null;      // the learner's own words around the expression
-  meaningConveyed: "yes" | "no"; // whether the learner got the goal of the scene across without the expression
-  meaningWords: string | null;   // the learner's own words that did it
-}
+// What the judge decided. Nothing else is taken from it for the result.
+export interface Judgement { result: "used" | "similar" | "not_used" }
 
-export const norm = (s: string): string => s.toLowerCase().replace(/[^\p{L}\p{N}\s']/gu, " ").replace(/\s+/g, " ").trim();
-
-// Did the learner really say these words? (Compared without capitals or punctuation.)
-export function saidIn(lines: readonly Line[], words: string | null | undefined): boolean {
-  const w = norm(words ?? "");
-  return w.length > 2 && norm(learnerLines(lines).join(" . ")).includes(w);
-}
-
-// The model reads the whole answer and decides how it was used; finding the words is not enough. Two guards stay in code:
-//  - the model can never turn "not said" into "used": the words must be in the learner's own lines;
-//  - the idea counts as got across only with a quote of words the learner really said.
-// Without a verdict nothing is credited at all: "unchecked", which is not recorded.
+// The model reads the whole answer and decides: used, said another way, or not used. One rule stays in code:
+// the model cannot credit "used" for words that were never said, so "used" without the expression in the learner's own
+// lines becomes "similar". Without a verdict nothing is credited at all ("unchecked"), and nothing is recorded.
 export function outcomeOf(lines: readonly Line[], target: string, kind: string, verdict: Judgement | null): Outcome {
   if (!verdict) return "unchecked";
-  const found = learnerLines(lines).some((t) => usesTerm(t, target, kind));
-  if (found && verdict.expressionUse === "correct") return "used";
-  if (found && verdict.expressionUse === "incorrect") return "misused";
-  return verdict.meaningConveyed === "yes" && saidIn(lines, verdict.meaningWords) ? "idea" : "missed";
+  if (verdict.result === "used") return learnerLines(lines).some((t) => usesTerm(t, target, kind)) ? "used" : "similar";
+  return verdict.result === "similar" ? "similar" : "missed";
 }
 
-// Only a correct use counts as good: getting the idea across, a wrong use, or nothing all count as "again".
+// Only using the saved expression counts as good: saying it another way, or not using it, count as "again".
 export const ratingOf = (o: Outcome): "good" | "again" => (o === "used" ? "good" : "again");
 
 // A line split into pieces so the words the learner used can be shown in bold.
@@ -62,7 +46,7 @@ export function marked(text: string, target: string): { text: string; on: boolea
 export const NUDGES = ["Sorry, I didn't catch that.", "Are you still there?"];
 
 export const headline = (o: Outcome): string =>
-  o === "used" ? "You used it" : o === "idea" ? "Right idea, different words" : o === "misused" ? "Used, but it didn't fit here" : o === "unchecked" ? "We couldn't check this one" : "Not this time";
+  o === "used" ? "You used it" : o === "similar" ? "You said it another way" : o === "unchecked" ? "We couldn't check this one" : "Not this time";
 
 // ---------------------------------------------------------------- hints (they point at the expression without giving it away)
 export interface Hint { label: string; text: string }

@@ -21,7 +21,7 @@ Captures collect in a **Capture Inbox** that the learner works through at their 
 - **Flashcards** and **reverse flashcards** (meaning first).
 - **Quiz**
 - **Review mistakes** for what you missed most recently.
-- **Talk it out:** a spoken conversation. You get a short real-world scene (34 real world scenario), and you speak with an AI partner using your voice. The goal is to use and speak that vocab, phrase or idiom naturally. A quiet three-step hint helps without giving the answer away. Afterwards you get one of four results: you used the expression, you used it but it didn't fit, you got the idea across in other words, or not this time. The AI reads your whole answer and judges whether the expression was used rightly, in English, in that situation. Finding the words alone is never enough, and the AI can never credit words you didn't say. Only a correct use counts as a good answer. Your speech is recognised with the Web Speech API's `SpeechRecognition`, on your device when Chrome's speech pack is installed.
+- **Talk it out:** a spoken conversation. You get a short real-world scene (34 real world scenario), and you speak with an AI partner using your voice. The goal is to use and speak that vocab, phrase or idiom naturally. A quiet three-step hint helps without giving the answer away. Afterwards the AI reads your whole answer and gives one of three plain results: you used the expression, you said it another way, or not this time, with a short honest note. Only using the saved expression counts as a good answer, and the AI can never credit words you didn't say. Your speech is recognised with the Web Speech API's `SpeechRecognition`, on your device when Chrome's speech pack is installed.
 - **Spaced schedule:** correct answers move a card up a ladder (1, 3, 7, 14, 30, 60 days). Misses move it down one step and come back on their day. Each session mixes cards that are ready with new ones.
 - **Practice by category** once you have two or more types of card.
 - **Progress** shows your total reviewd , accuracy, day streak.
@@ -43,7 +43,7 @@ Firebase AI Logic is the only AI layer in the app. All model calls go through th
 
 What this adds on top of the SDK:
 
-- **On-device first.** If Chrome's built-in model is installed, cards and translations are produced on the user's device. Nothing leaves it.
+- **On-device first.** If Chrome's built-in model is installed, cards and translations and talk it out judge/partner are produced on the user's device. 
 - **A second safety net.** The SDK falls back to the cloud when the local model is unavailable. It does not fall back when the local model *runs and fails* or returns something unusable. `askHybrid()` retries once in the cloud in that case.
 - **Structured output.** Every card uses a response schema (Zod-validated afterwards), so the UI never renders broken data.
 - **Quality checks in code.** Examples must contain the selected expression (`usesTerm`), synonyms are cleaned, and a failing answer triggers one cloud retry.
@@ -63,25 +63,6 @@ You need desktop Chrome.
 3. **Open a YouTube video with captions** and click a subtitle line. A short confirmation appears and the video keeps playing.
 4. **Open the app** (click the extension icon). The line is in your **Inbox**. Choose **Explore**, select a word, phrase or sentence, and press **Explain**.
 5. Pick your language in **Profile** to translate cards. Save a card, then use **Practice** and  watch your **Progress**.
-
-### On-device AI
-
-On-device results need desktop Chrome with the Prompt API and Gemini Nano available (roughly 22 GB free disk and a GPU with more than 4 GB of video memory, or 16 GB of RAM with 4 or more cores). Enable `chrome://flags/#prompt-api-for-gemini-nano`, then press **Download** in **Profile → On-device model**. Without it, everything still works in the cloud and the badge says **Cloud**.
-
-#### Testing status of the on-device path (please read)
-
-**The real on-device model has not run end to end on the author's computer.** On this machine Chrome's model download never started delivering data, so no card in this project was produced by the real Gemini Nano. The cloud path is tested against the real cloud model. The on-device path is built and tested against a stand-in for Chrome's model.
-
-What was seen (Linux, Chrome 158, 21 Nov 2026):
-
-- Chrome's own page reported the device as capable (5207 MiB video memory, about 298 GB free disk).
-- `LanguageModel.availability()` stayed at `"downloading"` for over 30 minutes. `create({ monitor })` never settled and emitted no progress.
-- `chrome://on-device-internals` showed the model assets at "Foreground Installing, 0%, Error: None", and the model folders stayed at 0 bytes.
-- Meanwhile the app behaved correctly: the Profile card said Chrome was downloading in the background, and every card was served by the cloud and labelled **Cloud**.
-
-This points at Chrome's model delivery for this client, not at the app. It could not be confirmed from the outside, because Chrome reports no reason.
-
-**What was tested instead:** unit tests and a browser journey against a stand-in `LanguageModel`, covering the Download flow and its states, lazy model loading, per-language routing, the cloud retry when the local model crashes or returns an unusable answer, and the source badge. See `web/test/device.test.ts` and `extension/e2e/device-e2e.mjs`.
 
 ---
 

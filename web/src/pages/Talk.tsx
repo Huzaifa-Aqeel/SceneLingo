@@ -234,12 +234,11 @@ export default function Talk({ user }: { user: User }) {
         <div className="space-y-4">
           <div className="rounded-3xl bg-card p-6 shadow-[0_2px_16px_-4px_rgb(0_0_0/0.15)]">
             <div className="flex items-center gap-2">
-              <span className={cn("grid size-8 place-items-center rounded-full text-primary-foreground", outcome === "used" ? "bg-success" : outcome === "idea" ? "bg-primary" : "bg-warning")}>{outcome === "used" || outcome === "idea" ? <Check className="size-5" aria-hidden /> : "·"}</span>
+              <span className={cn("grid size-8 place-items-center rounded-full text-primary-foreground", outcome === "used" ? "bg-success" : outcome === "similar" ? "bg-primary" : "bg-warning")}>{outcome === "used" || outcome === "similar" ? <Check className="size-5" aria-hidden /> : "·"}</span>
               <h1 className="text-2xl font-bold">{headline(outcome)}</h1>
             </div>
             <p className="mt-3"><strong>{target(card)}</strong> <span className="text-muted-foreground">· {card.meaningEn}</span></p>
-            {outcome === "idea" && verdict?.meaningWords && <p className="mt-1 text-sm text-muted-foreground">You said “{verdict.meaningWords}”. That gets the idea across. Next time, try using “{target(card)}”.</p>}
-            {outcome === "misused" && <p className="mt-1 text-sm text-muted-foreground">{verdict?.usedWords ? <>You said “{verdict.usedWords}”, but “{target(card)}” doesn't quite fit there.</> : <>“{target(card)}” doesn't quite fit there.</>}</p>}
+            {outcome === "similar" && <p className="mt-1 text-sm text-muted-foreground">That gets the meaning across. Next time, try using “{target(card)}”.</p>}
             {outcome === "unchecked" && <p className="mt-1 text-sm text-muted-foreground">Something went wrong while checking your answer, so nothing was counted. Try another scene.</p>}
 
             <h2 className="mt-5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">What you said</h2>

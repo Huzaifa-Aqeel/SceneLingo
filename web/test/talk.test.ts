@@ -4,12 +4,12 @@ import { streamHybrid, type StreamAskable } from "@/ai/hybrid";
 import { buildJudgePrompt, buildReplyPrompt, buildScenePrompt, JUDGE_ORDER, judgeSchema, SCENE_ORDER, sceneSchema, structuredConfig, validateScene, validateVerdict, type Scene, type TalkCard } from "@/ai/conversation";
 import { menuFor, SEEDS } from "@/lib/scenarios";
 import { createSpeaker, listenOnce, pickVoice, QUIET_LIMIT_MS, speak, takeSentences } from "@/lib/speech";
-import { buildHints, headline, hideTerm, learnerLines, marked, outcomeOf, ratingOf, saidIn, type Judgement, type Line } from "@/lib/talk";
+import { buildHints, headline, hideTerm, learnerLines, marked, outcomeOf, ratingOf, type Line } from "@/lib/talk";
 import { termRanges, usesTerm } from "@/lib/usesTerm";
 
 const seeded = (seed = 1) => () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
 const card: TalkCard = { selectedText: "smooth things over", selectionKind: "phrase", category: "idiom", meaningEn: "to fix a disagreement and make people calm again" };
-const scene: Scene = { situation: "You are at the office. Your coworker looks upset.", goal: "Tell your coworker you will fix things with the client.", partnerName: "Maya", partnerRole: "your coworker", openingLine: "Hey, do you have a minute?", seedKey: "coffee-machine", setting: "x" };
+const scene: Scene = { situation: "You are at the office. Your coworker looks upset.", partnerName: "Maya", partnerRole: "your coworker", openingLine: "Hey, do you have a minute?", seedKey: "coffee-machine", setting: "x" };
 
 describe("scenarios", () => {
   it("offers every setting, in random order, when nothing was used lately", () => {
@@ -56,7 +56,7 @@ describe("scenarios", () => {
 
 describe("the scene", () => {
   const menu = [SEEDS[0]!, SEEDS[7]!, SEEDS[16]!];
-  const raw = (over: object = {}) => JSON.stringify({ settingKey: SEEDS[7]!.key, situation: "You are at a restaurant. Your order came out wrong.", goal: "Tell the waiter the order is wrong and ask for a fix.", partnerName: "Sam", partnerRole: "the waiter", openingLine: "I'm so sorry, the dish was wrong. How would you like to handle this?", ...over });
+  const raw = (over: object = {}) => JSON.stringify({ settingKey: SEEDS[7]!.key, situation: "You are at a restaurant. Your order came out wrong.", partnerName: "Sam", partnerRole: "the waiter", openingLine: "I'm so sorry, the dish was wrong. How would you like to handle this?", ...over });
   it("tells the model only the expression, its type and meaning, and the menu", () => {
     const p = buildScenePrompt(card, menu);
     expect(p).toContain('"smooth things over" (type: idiom; meaning: to fix a disagreement and make people calm again)');
@@ -92,7 +92,6 @@ describe("the scene", () => {
     const p = buildScenePrompt(card, menu);
     expect(p).toMatch(/Put the learner in the position the moment belongs to, not the opposite one/);
     expect(p).toMatch(/beyond your skills, the learner is the one who lacks the skill/);
-    expect(p).toMatch(/the learner's position in it/);
   });
   it("makes the visible situation state the facts that decide what the learner should say", () => {
     const p = buildScenePrompt(card, menu);
@@ -100,26 +99,11 @@ describe("the scene", () => {
     expect(p).toMatch(/never has to guess/);
     expect(p).toMatch(/say outright that you have never done this kind of work/);
     expect(p).toMatch(/Never leave open whether the learner can or cannot, knows or does not know, agrees or disagrees/);
-    expect(p).toMatch(/may only use facts that are stated in your situation/);
+    expect(p).not.toMatch(/- goal:/); // there is no hidden goal: the situation says everything the learner needs
   });
   it("does not keep the moment (it only guides the choice) and does not require it", () => {
     expect(validateScene(raw({ moment: "voicing a hunch" }), card, menu)).not.toHaveProperty("moment");
     expect(validateScene(raw(), card, menu).seedKey).toBe(SEEDS[7]!.key);
-  });
-  it("asks for a goal written for this situation, one that never contains the expression", () => {
-    const p = buildScenePrompt(card, menu);
-    expect(p).toMatch(/goal: one sentence, written for this exact situation/);
-    expect(p).toMatch(/never uses the expression/);
-    expect(p).toMatch(/figurative/); // the note for an idiom
-    expect(validateScene(raw(), card, menu).goal).toBe("Tell the waiter the order is wrong and ask for a fix.");
-  });
-  it("rejects a goal that hands the answer over, unless lenient", () => {
-    const bad = raw({ goal: "Say you want to smooth things over." });
-    expect(() => validateScene(bad, card, menu)).toThrow("scene_gives_the_answer_away");
-    expect(validateScene(bad, card, menu, { lenient: true }).goal).toContain("smooth things over");
-  });
-  it("copes with a missing goal (the verdict then uses the meaning)", () => {
-    expect(validateScene(raw({ goal: undefined }), card, menu).goal).toBe("");
   });
   it("uses the setting the model named, or the first on the menu if the name is not on it", () => {
     expect(validateScene(raw(), card, menu).seedKey).toBe(SEEDS[7]!.key);
@@ -153,110 +137,84 @@ describe("the partner", () => {
 });
 
 describe("the verdict", () => {
-  const lines: Line[] = [{ who: "learner", text: "I want to patch things up with her." }];
-  const raw = (over: object = {}) => JSON.stringify({ reading: "She wants to make peace with her.", expressionUse: "not_used", usedWords: "", meaningConveyed: "yes", meaningWords: "patch things up with her", feedback: "Good, natural reply.", betterVersion: "I'll try to smooth things over.", ...over });
-  it("keeps a quote only if the learner really said it", () => {
-    expect(validateVerdict(raw(), lines).meaningWords).toBe("patch things up with her");
-    expect(validateVerdict(raw({ meaningWords: "make amends" }), lines).meaningWords).toBeNull();
-    expect(validateVerdict(raw({ meaningWords: undefined }), lines).meaningWords).toBeNull();
-    expect(validateVerdict(raw({ expressionUse: "incorrect", usedWords: "patch things up" }), lines).usedWords).toBe("patch things up");
-    expect(validateVerdict(raw({ expressionUse: "incorrect", usedWords: "something else" }), lines).usedWords).toBeNull();
+  const lines: Line[] = [{ who: "partner", text: "Hey, do you have a minute?" }, { who: "learner", text: "I want to patch things up with her." }];
+  const raw = (over: object = {}) => JSON.stringify({ reading: "She wants to make peace with her.", result: "similar", feedback: "You said the same thing in other words.", betterVersion: "I'll try to smooth things over.", ...over });
+  it("accepts the three results, and keeps the reading", () => {
+    for (const r of ["used", "similar", "not_used"]) expect(validateVerdict(raw({ result: r })).result).toBe(r);
+    expect(validateVerdict(raw()).reading).toBe("She wants to make peace with her.");
+    expect(validateVerdict(raw({ reading: undefined })).reading).toBe(""); // a missing reading is tolerated
   });
   it("rejects an unusable verdict", () => {
-    expect(() => validateVerdict(raw({ expressionUse: "great" }), lines)).toThrow();
-    expect(() => validateVerdict(raw({ meaningConveyed: "partly" }), lines)).toThrow();
-    expect(() => validateVerdict("nope", lines)).toThrow();
+    expect(() => validateVerdict(raw({ result: "great" }))).toThrow();
+    expect(() => validateVerdict(raw({ result: "idea" }))).toThrow();
+    expect(() => validateVerdict(raw({ feedback: "" }))).toThrow();
+    expect(() => validateVerdict("nope")).toThrow();
   });
-  it("asks the judge about the goal and this type of expression", () => {
-    const p = buildJudgePrompt(scene, card, lines);
-    expect(p).toContain("What the learner needed to get across: Tell your coworker you will fix things with the client.");
-    expect(p).toContain("(type: idiom;");
-    expect(p).toMatch(/figurative meaning, not a literal one/);
-    expect(p).toMatch(/Check that the phrase is used as a whole/);
-    expect(p).toMatch(/copied exactly from their lines/);
-    expect(p).toMatch(/Judge the learner's whole answer, not only whether the words appear/);
-    expect(p).toMatch(/must be in English, make sense in this situation/);
-    expect(p).toMatch(/mostly another language, a mix of languages/);
-    expect(p).toMatch(/even if its words appear/);
-    expect(p).toMatch(/Never name the other language/);
-  });
-  it("tells the judge that other grammatical frames are fine, including negation, and what to do about one-way expressions", () => {
-    const p = buildJudgePrompt(scene, card, lines);
-    expect(p).toMatch(/First work out what the learner actually meant, in plain English, with any negation or question resolved/);
-    expect(p).toContain('"It is not outside my wheelhouse" means "This is within my skills"');
-    for (const frame of ["another tense or number", "a different pronoun or determiner", "negation or double negation", "a question", "a conditional or modal", "reported speech", "the passive", "extra words inside it", "a different word order"]) expect(p).toContain(frame);
-    expect(p).toMatch(/Do not mark an answer wrong only because it does not look like the dictionary form/);
-    expect(p).toMatch(/only work in one polarity \(such as "not bat an eye"/);
-    expect(p.indexOf("- reading:")).toBeLessThan(p.indexOf("- expressionUse:")); // restate first, then judge
-  });
-  it("writes the reading first, requires both quotes (empty when they do not apply), and orders keys for the cloud only", () => {
+  it("asks only for the reading, the result, the feedback and a better sentence", () => {
     const json = (x: unknown) => (x as { toJSON(): Record<string, unknown> }).toJSON();
     const plain = json(judgeSchema()), cloud = json(judgeSchema({ forCloud: true }));
-    expect(Object.keys(plain.properties as object)).toEqual([...JUDGE_ORDER]);
-    expect(plain.required).toEqual([...JUDGE_ORDER]);       // nothing is optional, so the quotes cannot be left out
-    expect(plain).not.toHaveProperty("propertyOrdering");
-    expect(cloud.propertyOrdering).toEqual([...JUDGE_ORDER]);
+    expect(Object.keys(plain.properties as object)).toEqual(["reading", "result", "feedback", "betterVersion"]);
+    expect(plain.required).toEqual([...JUDGE_ORDER]);
+    expect(plain).not.toHaveProperty("propertyOrdering");        // the on-device model gets the plain schema
+    expect(cloud.propertyOrdering).toEqual([...JUDGE_ORDER]);    // the cloud model is told to write the reading first
+    expect((plain.properties as Record<string, { enum?: string[] }>).result!.enum).toEqual(["used", "similar", "not_used"]);
   });
-  it("treats an empty quote as no quote, and keeps the reading", () => {
-    const v = validateVerdict(raw({ usedWords: "", meaningConveyed: "no", meaningWords: "" }), lines);
-    expect(v.usedWords).toBeNull();
-    expect(v.meaningWords).toBeNull();
-    expect(v.reading).toBe("She wants to make peace with her.");
-    expect(validateVerdict(raw({ reading: undefined }), lines).reading).toBe(""); // a missing reading is tolerated
+  it("tells the model what each result means, for this type of expression", () => {
+    const p = buildJudgePrompt(scene, card, lines);
+    expect(p).toContain('Expression: "smooth things over" (type: idiom; meaning: to fix a disagreement and make people calm again).');
+    expect(p).toMatch(/It is an idiom: it must be used with its figurative meaning/);
+    expect(p).toMatch(/The phrase must be used as a whole/);
+    expect(p).toMatch(/"used": they used the expression, in a normal form \(another tense or verb form such as "told" or "is telling", another number, a different pronoun, negation, a question\)/);
+    expect(p).toMatch(/"similar": they did not use the expression, but they expressed the same meaning in other words, in English/);
+    expect(p).toMatch(/"not_used": anything else/);
+    expect(p).toMatch(/mostly another language/);
+    expect(p).toMatch(/Never name the other language/);
+    expect(p).toContain("Maya: Hey, do you have a minute?");
+    expect(p).toContain("Learner: I want to patch things up with her.");
+    expect(p).not.toMatch(/goal/i); // there is no hidden goal
   });
-  it("gives each type its own question, and falls back to the meaning when a scene has no goal", () => {
-    const word = { ...card, category: "vocabulary", selectionKind: "word", selectedText: "groggy" };
-    const slang = { ...card, category: "slang" };
-    expect(buildJudgePrompt(scene, word, lines)).toMatch(/It is a word: .*right word.*Another tense or number of the word is fine/);
-    expect(buildJudgePrompt(scene, slang, lines)).toMatch(/Slang at a formal moment does not fit/);
-    expect(buildJudgePrompt({ ...scene, goal: "" }, card, lines)).toContain(`What the learner needed to get across: ${card.meaningEn}`);
+  it("is honest and plain, and does not comment on what it cannot hear", () => {
+    const p = buildJudgePrompt(scene, card, lines);
+    expect(p).toMatch(/Be honest and plain/);
+    expect(p).toMatch(/do not praise what was not good/);
+    expect(p).toMatch(/No filler praise/);
+    expect(p).toMatch(/do not comment on voice, tone or pronunciation/);
+    expect(p).not.toMatch(/kind English speaking coach|encouraging/);
+    expect(p.indexOf("- reading:")).toBeLessThan(p.indexOf("- result:")); // restate first, then decide
+  });
+  it("gives each type its own meaning of 'similar'", () => {
+    const word = { ...card, category: "vocabulary", selectionKind: "word", selectedText: "reluctant" };
+    expect(buildJudgePrompt(scene, word, lines)).toMatch(/A synonym or a close paraphrase of the word counts as similar/);
+    expect(buildJudgePrompt(scene, card, lines)).toMatch(/The same idea in the learner's own words counts as similar/);
+    expect(buildJudgePrompt(scene, { ...card, category: "slang" }, lines)).toMatch(/the tone must suit the situation/);
   });
 });
 
-describe("the outcome is decided by the model's reading of the whole answer", () => {
+describe("the outcome follows the model's verdict", () => {
   const said = (t: string): Line[] => [{ who: "partner", text: "Hi" }, { who: "learner", text: t }];
-  const verdict = (over: Partial<Judgement> = {}): Judgement => ({ expressionUse: "not_used", usedWords: null, meaningConveyed: "no", meaningWords: null, ...over });
-  const correct = verdict({ expressionUse: "correct" });
-  it("credits the expression only when its words are there and the model says it was used correctly", () => {
-    expect(outcomeOf(said("I will smooth things over tomorrow"), "smooth things over", "phrase", correct)).toBe("used");
-    expect(outcomeOf(said("She smoothed things over quickly"), "smooth things over", "phrase", correct)).toBe("used");
+  const v = (result: "used" | "similar" | "not_used") => ({ result });
+  it("credits the expression only when the model says it was used and its words are there", () => {
+    expect(outcomeOf(said("I will smooth things over tomorrow"), "smooth things over", "phrase", v("used"))).toBe("used");
+    expect(outcomeOf(said("She smoothed things over quickly"), "smooth things over", "phrase", v("used"))).toBe("used");
+    expect(outcomeOf(said("He told me this would happen"), "something tells me", "phrase", v("used"))).toBe("used"); // another form
   });
-  it("finding the words is not enough: a model that says the use was wrong, or not really there, gives no credit", () => {
-    const line = said("monkey see monkey do mera dost bohat acha hai"); // the expression inside another language
-    expect(outcomeOf(line, "monkey see, monkey do", "phrase", verdict({ expressionUse: "incorrect" }))).toBe("misused");
-    expect(outcomeOf(line, "monkey see, monkey do", "phrase", verdict({ expressionUse: "not_used" }))).toBe("missed");
-    expect(outcomeOf(line, "monkey see, monkey do", "phrase", correct)).toBe("used"); // only the model's own "correct" gives credit
+  it("never lets the model credit words that were not said: 'used' without them is only 'similar'", () => {
+    expect(outcomeOf(said("I want to patch things up"), "smooth things over", "phrase", v("used"))).toBe("similar");
+    expect(outcomeOf(said("I live outside the city, near a wheelhouse"), "outside your wheelhouse", "phrase", v("used"))).toBe("similar");
   });
-  it("a wrong use is a wrong use with or without a quote", () => {
-    const line = said("Something tells me I went to the store yesterday");
-    expect(outcomeOf(line, "something tells me", "phrase", verdict({ expressionUse: "incorrect", usedWords: "I went to the store yesterday" }))).toBe("misused");
-    expect(outcomeOf(line, "something tells me", "phrase", verdict({ expressionUse: "incorrect" }))).toBe("misused");
-  });
-  it("never lets the model turn 'not said' into 'used'", () => {
-    expect(outcomeOf(said("Nothing really"), "smooth things over", "phrase", correct)).toBe("missed");
-    expect(outcomeOf(said("Nothing really"), "smooth things over", "phrase", verdict({ expressionUse: "incorrect" }))).toBe("missed");
-  });
-  it("counts the idea got across only when the model quotes words the learner said", () => {
-    const v = verdict({ meaningConveyed: "yes", meaningWords: "patch things up" });
-    expect(outcomeOf(said("I want to patch things up"), "smooth things over", "phrase", v)).toBe("idea");
-    expect(outcomeOf(said("I want to talk to her"), "smooth things over", "phrase", v)).toBe("missed"); // the quote is not in what was said
-    expect(outcomeOf(said("I want to patch things up"), "smooth things over", "phrase", verdict({ meaningConveyed: "yes" }))).toBe("missed"); // no quote
-    expect(outcomeOf(said("I want to patch things up"), "smooth things over", "phrase", verdict())).toBe("missed");
+  it("shows what the model decided otherwise", () => {
+    expect(outcomeOf(said("I want to patch things up"), "smooth things over", "phrase", v("similar"))).toBe("similar");
+    expect(outcomeOf(said("I will smooth things over, mera dost bohat acha hai"), "smooth things over", "phrase", v("not_used"))).toBe("missed"); // the words are there, the model says it was not a real use
+    expect(outcomeOf(said("I would like the soup"), "smooth things over", "phrase", v("not_used"))).toBe("missed");
   });
   it("without a verdict nothing is credited and nothing is recorded", () => {
     expect(outcomeOf(said("I will smooth things over tomorrow"), "smooth things over", "phrase", null)).toBe("unchecked");
-    expect(outcomeOf(said("I want to patch things up"), "smooth things over", "phrase", null)).toBe("unchecked");
   });
-  it("only a correct use counts as good", () => {
-    expect([ratingOf("used"), ratingOf("idea"), ratingOf("misused"), ratingOf("missed")]).toEqual(["good", "again", "again", "again"]);
+  it("only using the saved expression counts as good", () => {
+    expect([ratingOf("used"), ratingOf("similar"), ratingOf("missed")]).toEqual(["good", "again", "again"]);
   });
-  it("has a headline for each outcome", () => {
-    expect(["used", "idea", "misused", "missed", "unchecked"].map((o) => headline(o as never))).toEqual(["You used it", "Right idea, different words", "Used, but it didn't fit here", "Not this time", "We couldn't check this one"]);
-  });
-  it("checks quotes without caring about capitals or punctuation", () => {
-    expect(saidIn(said("Well, I'll Patch things up!"), "patch things up")).toBe(true);
-    expect(saidIn(said("Hello"), "hi")).toBe(false);
-    expect(saidIn(said("Hello"), null)).toBe(false);
+  it("has a plain headline for each outcome", () => {
+    expect(["used", "similar", "missed", "unchecked"].map((o) => headline(o as never))).toEqual(["You used it", "You said it another way", "Not this time", "We couldn't check this one"]);
   });
   it("lists only the learner's lines, and marks the words used", () => {
     expect(learnerLines(said("Hello"))).toEqual(["Hello"]);
