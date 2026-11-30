@@ -167,6 +167,8 @@ describe("the verdict", () => {
     expect(p).toMatch(/"used": they used the expression, in a normal form \(another tense or verb form such as "told" or "is telling", another number, a different pronoun, negation, a question\)/);
     expect(p).toMatch(/"similar": they did not use the expression, but they expressed the same meaning in other words, in English/);
     expect(p).toMatch(/"not_used": anything else/);
+    expect(p).toMatch(/Do not mark an answer wrong only because it does not look like the dictionary form/);
+    expect(p).toMatch(/only work in one polarity \(such as "not bat an eye" or "not lift a finger"\)\. Using those the wrong way round is not_used/);
     expect(p).toMatch(/mostly another language/);
     expect(p).toMatch(/Never name the other language/);
     expect(p).toContain("Maya: Hey, do you have a minute?");

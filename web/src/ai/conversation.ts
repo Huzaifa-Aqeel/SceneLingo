@@ -224,6 +224,8 @@ export function buildJudgePrompt(scene: Scene, card: TalkCard, lines: readonly L
     `- "used": they used the expression, in a normal form (another tense or verb form such as "told" or "is telling", another number, a different pronoun, negation, a question), with its meaning applied rightly, in an English sentence that makes sense as an answer to the partner in this situation.`,
     `- "similar": they did not use the expression, but they expressed the same meaning in other words, in English.`,
     `- "not_used": anything else. The expression is missing, or it is used with the wrong meaning, or the answer is not English or makes no sense. If their lines are mostly another language, a mix of languages, or nonsense words (speech recognition may produce nonsense when someone speaks another language), it is not_used even if the expression's words appear. Never name the other language: in writing you cannot tell, for example, Urdu from Hindi, so just say "another language".`,
+    `Do not mark an answer wrong only because it does not look like the dictionary form.`,
+    `One exception: a few expressions only work in one polarity (such as "not bat an eye" or "not lift a finger"). Using those the wrong way round is not_used.`,
     ``,
     `Return:`,
     `- reading: one plain sentence saying what the learner meant, with any negation or question resolved. Example: "It is not impossible" means "It is possible".`,
